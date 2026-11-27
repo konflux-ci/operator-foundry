@@ -30,7 +30,7 @@ func TestGetPackages_ReturnsPackages_WhenOCPVersionGTE5(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -53,7 +53,7 @@ func TestGetPackages_MultiplePackages(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -87,7 +87,7 @@ func TestGetPackages_DockerfileInSubdirectory_ResolvesRelativeToBuildContext(t *
 	}
 
 	dockerfileContent := []byte(`FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 	if err := os.WriteFile(filepath.Join(ctx, "catalog.Dockerfile"), dockerfileContent, 0644); err != nil {
@@ -121,7 +121,7 @@ func TestGetPackages_BuildArgResolvesSourcePath(t *testing.T) {
 	// Dest is exactly /configs (Option A doesn't apply), so the package name
 	// must come from scanning the resolved (build-arg-dependent) source dir.
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 ARG INPUT_DIR
 COPY ./${INPUT_DIR}/ /configs
 `)
@@ -150,7 +150,7 @@ func TestGetPackages_PackageNamesFromDest(t *testing.T) {
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY ./catalog /configs/my-operator
 `)
 
