@@ -26,7 +26,7 @@ func TestCheckLifecycleEligibility_True_WhenOCPVersionGTE5(t *testing.T) {
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -43,7 +43,7 @@ func TestCheckLifecycleEligibility_False_WhenOCPVersionBelow5(t *testing.T) {
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20"]
 COPY catalog /configs
 `)
 
@@ -60,7 +60,7 @@ func TestCheckLifecycleEligibility_False_WhenMixedVersions(t *testing.T) {
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20","5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20","5.0"]
 COPY catalog /configs
 `)
 
@@ -86,7 +86,7 @@ func TestCheckLifecycleEligibility_DockerfileInSubdirectory_ResolvesRelativeToBu
 		t.Fatalf("failed to create subdirectory: %v", err)
 	}
 	dockerfileContent := []byte(`FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 	if err := os.WriteFile(filepath.Join(base, "v5.0", "catalog.Dockerfile"), dockerfileContent, 0644); err != nil {
@@ -107,7 +107,7 @@ func TestCheckLifecycleEligibility_EmptyLabel_ReturnsError(t *testing.T) {
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=[]
+LABEL dev.konflux-ci.fbc.openshift.versions=[]
 COPY catalog /configs
 `)
 
@@ -121,7 +121,7 @@ func TestCheckLifecycleEligibility_InvalidVersionInLabel_ReturnsError(t *testing
 	base := t.TempDir()
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20","invalid"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20","invalid"]
 COPY catalog /configs
 `)
 

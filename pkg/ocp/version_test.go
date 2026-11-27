@@ -19,10 +19,61 @@ package ocp
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/keilerkonzept/dockerfile-json/pkg/dockerfile"
 )
+
+func TestGetOCPVersionsFromFBCFragment(t *testing.T) {
+	tests := []struct {
+		name    string
+		labels  map[string]string
+		baseTag string
+		want    []string
+	}{
+		{"label takes precedence", map[string]string{fbcOCPVersionLabel: `["v4.17","4.18"]`}, "v4.19", []string{"v4.17", "4.18"}},
+		{"missing label uses base tag", map[string]string{"author": "example"}, "v4.18", []string{"v4.18"}},
+		{"empty label", map[string]string{fbcOCPVersionLabel: ""}, "v4.18", nil},
+		{"empty array", map[string]string{fbcOCPVersionLabel: "[]"}, "v4.18", nil},
+		{"null label", map[string]string{fbcOCPVersionLabel: "null"}, "v4.18", nil},
+		{"malformed JSON", map[string]string{fbcOCPVersionLabel: "["}, "v4.18", nil},
+		{"numeric array entry", map[string]string{fbcOCPVersionLabel: "[4.17]"}, "v4.18", nil},
+		{"version with surrounding whitespace", map[string]string{fbcOCPVersionLabel: `[" 4.17 "]`}, "v4.18", nil},
+		{"invalid second version", map[string]string{fbcOCPVersionLabel: `["v4.17","g"]`}, "v4.18", nil},
+		{"empty base tag", nil, "", nil},
+		{"invalid base tag", nil, "latest", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := GetOCPVersionsFromFBCFragment(tt.labels, tt.baseTag)
+			if tt.want == nil {
+				if err == nil || got != nil {
+					t.Fatalf("got (%v, %v), want nil versions and an error", got, err)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("got (%v, %v), want (%v, nil)", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetOCPVersionsFromFBCFragment_ReportsAllInvalidVersions(t *testing.T) {
+	labels := map[string]string{fbcOCPVersionLabel: `["bad","v4.18","also-bad"]`}
+	versions, err := GetOCPVersionsFromFBCFragment(labels, "v4.19")
+	if versions != nil || err == nil {
+		t.Fatalf("got (%v, %v), want nil versions and an error", versions, err)
+	}
+	for _, want := range []string{`version 1: invalid OCP version "bad"`, `version 3: invalid OCP version "also-bad"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+}
 
 func mustParseDockerfile(t *testing.T, src string) *dockerfile.Dockerfile {
 	t.Helper()
@@ -50,7 +101,7 @@ func TestGetOCPVersionsFromDockerfile_NilDockerfile(t *testing.T) {
 func TestGetOCPVersionsFromDockerfile_FromLabel(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20","4.21","5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20","4.21","5.0"]
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err != nil {
@@ -93,7 +144,7 @@ FROM registry.example.com:5000/openshift4/ose-operator-registry-rhel9:v4.15
 func TestGetOCPVersionsFromDockerfile_LabelTakesPrecedenceOverBaseImage(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.15
-LABEL com.redhat.fbc.openshift.version=["4.20","4.21"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20","4.21"]
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err != nil {
@@ -110,7 +161,7 @@ LABEL com.redhat.fbc.openshift.version=["4.20","4.21"]
 func TestGetOCPVersionsFromDockerfile_EmptyLabel_ReturnsError(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=[]
+LABEL dev.konflux-ci.fbc.openshift.versions=[]
 `)
 	_, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err == nil {
@@ -121,7 +172,7 @@ LABEL com.redhat.fbc.openshift.version=[]
 func TestGetOCPVersionsFromDockerfile_InvalidLabelFormat_ReturnsError(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=not-a-json-array
+LABEL dev.konflux-ci.fbc.openshift.versions=not-a-json-array
 `)
 	_, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err == nil {
@@ -132,7 +183,7 @@ LABEL com.redhat.fbc.openshift.version=not-a-json-array
 func TestGetOCPVersionsFromDockerfile_InvalidVersionInLabel_ReturnsError(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20","invalid"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20","invalid"]
 `)
 	_, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err == nil {
@@ -153,10 +204,10 @@ FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9
 func TestGetOCPVersionsFromDockerfile_LabelInBuilderStageIgnored(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu AS builder
-LABEL com.redhat.fbc.openshift.version=["4.20"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20"]
 
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY --from=builder /catalog /configs
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
@@ -171,8 +222,8 @@ COPY --from=builder /catalog /configs
 func TestGetOCPVersionsFromDockerfile_DuplicateLabelInStage_LastWins(t *testing.T) {
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20"]
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err != nil {
@@ -189,7 +240,7 @@ FROM ubuntu AS builder
 RUN make catalog
 
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY --from=builder /catalog /configs
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
@@ -206,7 +257,7 @@ func TestGetOCPVersionsFromDockerfile_LabelOnlyInBuilderStage_FallsBackToBaseIma
 	// falls back to base image tag
 	d := mustParseDockerfile(t, `
 FROM ubuntu AS builder
-LABEL com.redhat.fbc.openshift.version=["4.20"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20"]
 
 FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v5.0
 COPY --from=builder /catalog /configs
@@ -224,7 +275,7 @@ func TestGetOCPVersionsFromDockerfile_DuplicateKeyInSingleLabel_LastWins(t *test
 	// LABEL with duplicate key on same line — last value must win (Docker semantics)
 	d := mustParseDockerfile(t, `
 FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["4.20"] com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["4.20"] dev.konflux-ci.fbc.openshift.versions=["5.0"]
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err != nil {
@@ -351,7 +402,7 @@ func TestGetOCPVersionsFromDockerfile_LabelPresent_SkipsUnresolvableBaseImageArg
 	d := mustParseDockerfile(t, `
 ARG CATALOG_VERSION
 FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:${CATALOG_VERSION}
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 `)
 	versions, err := GetOCPVersionsFromDockerfile(d, nil)
 	if err != nil {
@@ -374,7 +425,7 @@ func TestValidateOCPVersion_ValidFormats(t *testing.T) {
 }
 
 func TestValidateOCPVersion_InvalidFormats(t *testing.T) {
-	invalid := []string{"3.11", "4", "4.", ".15", "abc", "", "v", "4.15.1"}
+	invalid := []string{"3.11", "4", "4.", ".15", "abc", "", "v", "4.15.1", " 4.17 "}
 	for _, v := range invalid {
 		if err := ValidateOCPVersion(v); err == nil {
 			t.Errorf("expected error for %q, got nil", v)

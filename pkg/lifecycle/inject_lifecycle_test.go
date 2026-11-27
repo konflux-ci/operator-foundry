@@ -41,7 +41,7 @@ func TestInjectLifecycle_InjectsLifecycleJSON(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -86,7 +86,7 @@ func TestInjectLifecycle_MultiplePackages(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -112,7 +112,7 @@ func TestInjectLifecycle_DockerfileInSubdirectory_ResolvesRelativeToBuildContext
 	}
 
 	dockerfileContent := []byte(`FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 	if err := os.WriteFile(filepath.Join(ctx, "catalog.Dockerfile"), dockerfileContent, 0644); err != nil {
@@ -151,7 +151,7 @@ func TestInjectLifecycle_MissingLifecycleFile_ReturnsError(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -178,7 +178,7 @@ func TestInjectLifecycle_PackagesWithWhitespace_Trimmed(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -220,7 +220,7 @@ func TestInjectLifecycle_MultiplePackages_SeparateCOPYEntries(t *testing.T) {
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog/operator-a /configs/operator-a
 COPY catalog/operator-b /configs/operator-b
 `)
@@ -239,7 +239,7 @@ COPY catalog/operator-b /configs/operator-b
 func TestInjectLifecycle_DegeneratePackagesString_ReturnsError(t *testing.T) {
 	base := t.TempDir()
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
@@ -271,7 +271,7 @@ func TestInjectLifecycle_DuplicateCOPYEntries_InjectsOnce(t *testing.T) {
 
 	// two COPY entries targeting the same destination
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 COPY catalog /configs
 `)
@@ -306,7 +306,7 @@ func TestInjectLifecycle_BuildArgResolvesInputDirSourcePath(t *testing.T) {
 
 	dockerfilePath := writeTestDockerfile(t, base, `ARG OPM_IMAGE=quay.io/operator-framework/opm:latest
 FROM ${OPM_IMAGE} as builder
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 ARG INPUT_DIR
 COPY ./${INPUT_DIR}/ /configs/gatekeeper-operator-product
 RUN ["/bin/opm", "serve", "/configs", "--cache-dir=/tmp/cache", "--cache-only"]
@@ -366,7 +366,7 @@ func TestInjectLifecycle_DuplicatePackageNames_DeduplicatedCorrectly(t *testing.
 	}
 
 	dockerfilePath := writeTestDockerfile(t, base, `FROM ubuntu
-LABEL com.redhat.fbc.openshift.version=["5.0"]
+LABEL dev.konflux-ci.fbc.openshift.versions=["5.0"]
 COPY catalog /configs
 `)
 
