@@ -14,7 +14,7 @@ FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.21 AS opm-4-21
 FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.22 AS opm-4-22
 FROM registry.redhat.io/openshift5/ose-operator-registry-rhel9:v5.0  AS opm-5-0
 
-FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1794518352 AS builder
+FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1795320499 AS builder
 
 WORKDIR /opt/app-root/src
 
@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o operator-foundry ./cmd/
 
 ## Final image
 
-FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:ecb40c7bdfa5b0bb71e978c98c7cf56ce38edf1f8fb3561078acbc4b13698c07
+FROM registry.access.redhat.com/ubi9/ubi-minimal:latest@sha256:08d4c70f1baf6537a0728656cf7942d561e74a35916509d205b6519861266352
 
 LABEL \
   name="operator-foundry" \
