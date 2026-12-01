@@ -2,9 +2,12 @@
 
 ## Repository Overview & Commands
 
-- `operator-foundry` is the Konflux CLI for operator pipeline tasks. `cmd/operator-foundry/main.go`
-  delegates to Cobra in `internal/cli/`. Reusable catalog, lifecycle, image, OCP version, media type,
-  retry, and Tekton result logic lives in `pkg/`.
+- `operator-foundry` is the Konflux CLI for operator pipeline tasks. It is a standalone CLI binary
+  with no external Go module consumers — no downstream modules import its `pkg/` packages. Treat
+  exported-symbol behavioral changes as internal API evolution, not backward-incompatible breaks,
+  unless the PR explicitly notes a public API change. `cmd/operator-foundry/main.go` delegates to
+  Cobra in `internal/cli/`. Reusable catalog, lifecycle, image, OCP version, media type, retry, and
+  Tekton result logic lives in `pkg/`.
 - `make build` writes `bin/operator-foundry`. `make test` runs `go test ./... -v -race -count=1`.
   For a focused run, use `go test -race -count=1 ./pkg/catalog -run TestRenderOPM`.
 - `make lint` runs `golangci-lint run ./...` with the standard set in `.golangci.yml`. `go.mod`
