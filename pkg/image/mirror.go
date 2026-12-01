@@ -220,23 +220,55 @@ func ReplaceImagePullspec(parsedImageRef ParsedImageURL, mirror string) string {
 	return newImageRef
 }
 
-// ResolveMirrors returns mirrored pullspecs for originalImageRef using an exact
-// registry/repository key lookup in mirrorMap (bash get_image_mirror_list
-// parity). Tag and digest from originalImageRef are preserved on each mirror.
+// idmsMatchesSource reports whether repo is covered by an ImageDigestMirrorSet
+// source. OpenShift matches on exact equality or a path-segment prefix
+// (source + "/…"), so registry.example/foo matches registry.example/foo/bar
+// but not registry.example/foobar.
+func idmsMatchesSource(repo, source string) bool {
+	if repo == source {
+		return true
+	}
+	return strings.HasPrefix(repo, source+"/")
+}
+
+// findLongestMatchingSource returns the most specific IDMS source that covers
+// repo (OpenShift "most specific namespace match" rule). ok is false when no
+// source matches.
+func findLongestMatchingSource(originalRepository string, mirrorMap MirrorConfigMap) (source string, mirrors []string, ok bool) {
+	bestLen := -1
+	for src, ms := range mirrorMap {
+		if !idmsMatchesSource(originalRepository, src) {
+			continue
+		}
+		if len(src) > bestLen {
+			bestLen = len(src)
+			source = src
+			mirrors = ms
+			ok = true
+		}
+	}
+	return source, mirrors, ok
+}
+
+// ResolveMirrors returns mirrored pullspecs for originalImageRef using OpenShift
+// ImageDigestMirrorSet matching: longest path-segment prefix wins, and the
+// mirrored location is obtained by replacing the matched source prefix with
+// each mirror entry (suffix path, tag, and digest preserved).
 // No matching source, a nil map, or an empty mirror list yields (nil, nil).
 func ResolveMirrors(originalImageRef string, mirrorMap MirrorConfigMap) ([]string, error) {
 	parsedImageRef, err := ParseImageURL(originalImageRef)
 	if err != nil {
 		return nil, err
 	}
-	mirrorsConfigured, ok := mirrorMap[parsedImageRef.RegistryRepository]
+	source, mirrorsConfigured, ok := findLongestMatchingSource(parsedImageRef.RegistryRepository, mirrorMap)
 	if !ok || len(mirrorsConfigured) == 0 {
 		return nil, nil
 	}
 
+	suffix := strings.TrimPrefix(parsedImageRef.RegistryRepository, source)
 	mirrorsList := make([]string, 0, len(mirrorsConfigured))
 	for _, mirror := range mirrorsConfigured {
-		mirrorsList = append(mirrorsList, ReplaceImagePullspec(parsedImageRef, mirror))
+		mirrorsList = append(mirrorsList, ReplaceImagePullspec(parsedImageRef, mirror+suffix))
 	}
 	return mirrorsList, nil
 }
