@@ -34,7 +34,7 @@ import (
 // Covered behavior: load ImageDigestMirrorSet YAML into source -> []mirrors,
 // requiring YAML string scalars, ignoring well-formed trailing documents,
 // rejecting malformed trailing YAML, validating sources/mirrors via
-// go-containerregistry, and exact-key mirror pullspec resolution.
+// go-containerregistry, and OpenShift-style longest-prefix mirror resolution.
 
 // writeMirrorFile is a test helper that writes YAML into a unique temp path.
 func writeMirrorFile(t *testing.T, contents string) string {
@@ -671,10 +671,62 @@ func TestResolveMirrors(t *testing.T) {
 			want:      nil,
 		},
 		{
-			name:      "prefix does not match",
+			name:      "namespace prefix rewrites nested repo",
 			image:     "registry.redhat.io/foo/bar/child:v1",
 			mirrorMap: mirrors,
-			want:      nil,
+			want: []string{
+				"quay.io/mirror/bar/child:v1",
+				"brew.registry.redhat.io/foo/bar/child:v1",
+			},
+		},
+		{
+			name:  "segment boundary rejects foobar",
+			image: "registry.redhat.io/foobar:v1",
+			mirrorMap: MirrorConfigMap{
+				"registry.redhat.io/foo": {"quay.io/mirror/foo"},
+			},
+			want: nil,
+		},
+		{
+			name:  "registry-only source rewrites host",
+			image: "registry.redhat.io/foo/bar@" + validDigest,
+			mirrorMap: MirrorConfigMap{
+				"registry.redhat.io": {"brew.registry.redhat.io"},
+			},
+			want: []string{"brew.registry.redhat.io/foo/bar@" + validDigest},
+		},
+		{
+			name:  "longest source wins over registry-only",
+			image: "registry.redhat.io/libpod/busybox:v1",
+			mirrorMap: MirrorConfigMap{
+				"registry.redhat.io":                {"brew.registry.redhat.io"},
+				"registry.redhat.io/libpod":         {"quay.io/mirror/libpod"},
+				"registry.redhat.io/libpod/busybox": {"quay.io/mirror/busybox"},
+			},
+			want: []string{"quay.io/mirror/busybox:v1"},
+		},
+		{
+			name:  "cnv-style namespace source",
+			image: "registry.redhat.io/container-native-virtualization/hco-bundle-registry@" + validDigest,
+			mirrorMap: MirrorConfigMap{
+				"registry.redhat.io/container-native-virtualization": {
+					"quay.io/openshift-virtualization/konflux-builds/v4-12",
+				},
+			},
+			want: []string{
+				"quay.io/openshift-virtualization/konflux-builds/v4-12/hco-bundle-registry@" + validDigest,
+			},
+		},
+		{
+			// Longer source wins even with an empty mirror list, so a shorter
+			// source that does have mirrors is not used (OpenShift IDMS).
+			name:  "empty mirrors on longer source shadow shorter source",
+			image: "registry.redhat.io/foo/bar:v1",
+			mirrorMap: MirrorConfigMap{
+				"registry.redhat.io":     {"brew.registry.redhat.io"},
+				"registry.redhat.io/foo": {},
+			},
+			want: nil,
 		},
 		{
 			name:      "invalid image",

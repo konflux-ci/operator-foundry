@@ -51,7 +51,10 @@ incompatible with OCP versions earlier than v4.21.
 The related images are provided as a JSON file containing a list of image
 references. Optionally pass `--image-mirror-set-path` with an
 ImageDigestMirrorSet YAML file so unreachable original pullspecs are retried
-via configured mirrors.
+via configured mirrors. Matching follows OpenShift IDMS rules: the longest
+path-segment prefix `source` wins, and the mirrored pullspec is built by
+replacing that source prefix with each mirror entry (suffix path, tag, and
+digest preserved).
 
 ```bash
 operator-foundry fbc check-related-images-mediatype \
@@ -66,7 +69,7 @@ operator-foundry fbc check-related-images-mediatype \
 | Related images JSON cannot be read or parsed | Exits with error |
 | OCP version is malformed | Exits with error |
 | ImageDigestMirrorSet path is set but the file is invalid | Exits with error |
-| ImageDigestMirrorSet path is set but the file is missing/unreadable | Continues without mirrors |
+| ImageDigestMirrorSet path is set but the file is missing/unreadable | Warns and continues without mirrors |
 | OCP version >= 4.21 (OCI supported natively) | Writes `SUCCESS` result, exit 0 (check skipped) |
 | All related images use compatible mediaType | Writes `SUCCESS` result, exit 0 |
 | One or more images use incompatible mediaType or cannot be fetched | Writes `FAILURE` result with counts of incompatible-mediaType and unavailable images in the note |

@@ -113,8 +113,8 @@ with the condition that OCI mediaType is not present for OCP < v4.21.`,
 }
 
 // newMediaTypeFetcher returns a RegistryFetcher, optionally wrapped with IDMS
-// mirroring. A missing mirror-set file is treated as no mirrors; a present but
-// invalid file is an error.
+// mirroring. A missing mirror-set file is treated as no mirrors (logged); a
+// present but invalid file is an error.
 func newMediaTypeFetcher(imageMirrorSetPath string) (mediatype.ManifestFetcher, error) {
 	var fetcher mediatype.ManifestFetcher = &mediatype.RegistryFetcher{}
 	if imageMirrorSetPath == "" {
@@ -124,7 +124,7 @@ func newMediaTypeFetcher(imageMirrorSetPath string) (mediatype.ManifestFetcher, 
 	mirrorMap, err := image.LoadMirrorConfigFromFile(imageMirrorSetPath)
 	if err != nil {
 		if errors.Is(err, image.ErrMirrorConfigReadFailed) {
-			slog.Warn("image mirror set not readable, continuing without mirrors",
+			slog.Warn("mirror config file missing or unreadable, continuing without mirrors",
 				"path", imageMirrorSetPath,
 				"error", err,
 			)
@@ -132,6 +132,10 @@ func newMediaTypeFetcher(imageMirrorSetPath string) (mediatype.ManifestFetcher, 
 		}
 		return nil, err
 	}
+	slog.Info("loaded ImageDigestMirrorSet for mediaType check",
+		"path", imageMirrorSetPath,
+		"sources", len(mirrorMap),
+	)
 	return &mediatype.MirroringFetcher{Inner: fetcher, Mirrors: mirrorMap}, nil
 }
 
