@@ -264,6 +264,33 @@ func OCPVersionGTE(version, threshold string) (bool, error) {
 	return v.minor >= t.minor, nil
 }
 
+// BundleMetadataRequirements holds the required and forbidden olm.bundle property types.
+type BundleMetadataRequirements struct {
+	Required  string
+	Forbidden string
+}
+
+// BundleMetadataPropertyRequirements returns the required and forbidden olm.bundle
+// property types for a target OCP version.
+// Starting with OCP 4.17, olm.csv.metadata replaces olm.bundle.object.
+// On error, the returned requirements have empty fields.
+func BundleMetadataPropertyRequirements(version string) (BundleMetadataRequirements, error) {
+	const (
+		bundleObject         = "olm.bundle.object"
+		csvMetadata          = "olm.csv.metadata"
+		csvMetadataThreshold = "4.17"
+	)
+
+	gte, err := OCPVersionGTE(version, csvMetadataThreshold)
+	if err != nil {
+		return BundleMetadataRequirements{}, fmt.Errorf("failed to determine bundle metadata formats: %w", err)
+	}
+	if gte {
+		return BundleMetadataRequirements{Required: csvMetadata, Forbidden: bundleObject}, nil
+	}
+	return BundleMetadataRequirements{Required: bundleObject, Forbidden: csvMetadata}, nil
+}
+
 // parseOCPVersion parses "4.15" into [4, 15]. Returns nil on failure.
 func parseOCPVersion(v string) *ocpVersion {
 	parts := strings.SplitN(v, ".", 2)

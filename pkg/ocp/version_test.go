@@ -575,3 +575,36 @@ func TestOCPVersionGTE_InvalidThreshold_ReturnsError(t *testing.T) {
 		t.Error("expected error when threshold is invalid, got nil")
 	}
 }
+
+// ── BundleMetadataPropertyRequirements ────────────────────────────────────────
+
+func TestBundleMetadataPropertyRequirements(t *testing.T) {
+	tests := []struct {
+		name      string
+		version   string
+		required  string
+		forbidden string
+		wantErr   bool
+	}{
+		{"below threshold", "v4.16", "olm.bundle.object", "olm.csv.metadata", false},
+		{"at threshold", "v4.17", "olm.csv.metadata", "olm.bundle.object", false},
+		{"without prefix", "4.17", "olm.csv.metadata", "olm.bundle.object", false},
+		{"higher major version", "v5.0", "olm.csv.metadata", "olm.bundle.object", false},
+		{"empty version", "", "", "", true},
+		{"invalid version", "invalid", "", "", true},
+		{"minor version overflows int", "v4.99999999999999999999", "", "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requirements, err := BundleMetadataPropertyRequirements(tt.version)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("got error %v, want error: %t", err, tt.wantErr)
+			}
+			if requirements.Required != tt.required || requirements.Forbidden != tt.forbidden {
+				t.Errorf("got required %q and forbidden %q, want required %q and forbidden %q",
+					requirements.Required, requirements.Forbidden, tt.required, tt.forbidden)
+			}
+		})
+	}
+}
