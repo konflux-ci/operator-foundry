@@ -1,7 +1,7 @@
 ## opm binary source stages (one per supported OCP minor version)
 # v4.12–v4.14: RHEL 8 image (no -rhel9 variant available)
-FROM registry.redhat.io/openshift4/ose-operator-registry:v4.12      AS opm-4-12
-FROM registry.redhat.io/openshift4/ose-operator-registry:v4.13      AS opm-4-13
+FROM registry.redhat.io/openshift4/ose-operator-registry:v4.14.0      AS opm-4-12
+FROM registry.redhat.io/openshift4/ose-operator-registry:v4.14.0      AS opm-4-13
 FROM registry.redhat.io/openshift4/ose-operator-registry:v4.14      AS opm-4-14
 # v4.15+: RHEL 9 image
 FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.15 AS opm-4-15
