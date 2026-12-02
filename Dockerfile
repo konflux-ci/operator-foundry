@@ -4,14 +4,14 @@ FROM registry.redhat.io/openshift4/ose-operator-registry:v4.12      AS opm-4-12
 FROM registry.redhat.io/openshift4/ose-operator-registry:v4.13      AS opm-4-13
 FROM registry.redhat.io/openshift4/ose-operator-registry:v4.14      AS opm-4-14
 # v4.15+: RHEL 9 image
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.15 AS opm-4-15
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.16 AS opm-4-16
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.17 AS opm-4-17
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.18 AS opm-4-18
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.19 AS opm-4-19
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.20 AS opm-4-20
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.21 AS opm-4-21
-FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.22 AS opm-4-22
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-15
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-16
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-17
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-18
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-19
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-20
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-21
+FROM registry.redhat.io/openshift4/ose-operator-registry-rhel9:v4.23.0 AS opm-4-22
 FROM registry.redhat.io/openshift5/ose-operator-registry-rhel9:v5.0  AS opm-5-0
 
 FROM registry.access.redhat.com/ubi9/go-toolset:9.9-1795320499 AS builder
