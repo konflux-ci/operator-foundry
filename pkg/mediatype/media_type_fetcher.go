@@ -25,10 +25,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/docker/distribution/registry/api/errcode"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"go.podman.io/image/v5/docker"
+	imgtypes "go.podman.io/image/v5/types"
 )
 
 const (
@@ -37,17 +39,23 @@ const (
 )
 
 // ManifestFetcher abstracts registry access so the check logic can be tested with a mock.
+// Returned *remote.Descriptor values are only required to populate MediaType and Manifest.
 type ManifestFetcher interface {
 	FetchManifest(ctx context.Context, imageRef string) (*remote.Descriptor, error)
 }
 
 // RegistryFetcher implements ManifestFetcher.
+// A nil sys uses the containers/image defaults, the same credential and
+// registry lookup Skopeo uses.
 type RegistryFetcher struct {
 	Timeout time.Duration
+	sys     *imgtypes.SystemContext
 }
 
 // FetchManifest resolves an image reference and returns its manifest descriptor.
-// Retries up to transientErrorRetries times with exponential backoff on transient HTTP errors (429, 502, 503, 504).
+// Retries up to transientErrorRetries times with exponential backoff on transient HTTP
+// errors (401, 429, 502, 503, 504). 401 is treated as transient because registries can
+// return it under parallel pull pressure even when credentials are valid.
 func (f *RegistryFetcher) FetchManifest(ctx context.Context, imageRef string) (*remote.Descriptor, error) {
 	timeout := f.Timeout
 	// Protection against setting the timeout to 0
@@ -57,13 +65,13 @@ func (f *RegistryFetcher) FetchManifest(ctx context.Context, imageRef string) (*
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	ref, err := name.ParseReference(imageRef)
+	ref, err := docker.ParseReference("//" + imageRef)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse image reference %q: %w", imageRef, err)
 	}
 
 	var desc *remote.Descriptor
-	// retry on transient HTTP errors (429, 502, 503, 504) with exponential backoff and jitter
+	// retry on transient HTTP errors (401, 429, 502, 503, 504) with exponential backoff and jitter
 	for attempt := range transientErrorRetries + 1 {
 		// skip the wait on the first pass
 		if attempt > 0 {
@@ -73,7 +81,7 @@ func (f *RegistryFetcher) FetchManifest(ctx context.Context, imageRef string) (*
 			slog.Warn("retrying transient registry error",
 				"imageRef", imageRef,
 				"attempt", attempt,
-				"maxAttempts", transientErrorRetries + 1,
+				"maxAttempts", transientErrorRetries+1,
 				"delay", delay,
 				"error", err,
 			)
@@ -105,21 +113,51 @@ func (f *RegistryFetcher) FetchManifest(ctx context.Context, imageRef string) (*
 }
 
 // fetchManifest performs a single registry fetch for the given parsed reference.
-func (f *RegistryFetcher) fetchManifest(ctx context.Context, imageRef name.Reference) (*remote.Descriptor, error) {
-	return remote.Get(imageRef, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+// containers/image selects repository-scoped credentials. The returned descriptor
+// sets MediaType, Size, and Manifest only; Digest is left unset (see ManifestFetcher).
+func (f *RegistryFetcher) fetchManifest(ctx context.Context, ref imgtypes.ImageReference) (*remote.Descriptor, error) {
+	src, err := ref.NewImageSource(ctx, f.sys)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = src.Close() }()
+
+	blob, mediaType, err := src.GetManifest(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &remote.Descriptor{
+		Descriptor: v1.Descriptor{
+			MediaType: types.MediaType(mediaType),
+			Size:      int64(len(blob)),
+		},
+		Manifest: blob,
+	}, nil
 }
 
-// isTransientError checks whether the error is a transient HTTP error from the container registry.
+// isTransientError reports whether a containers/image registry error is worth retrying.
+// Same shape as containers/common retry.IsErrorRetryable for 429 and 502–504, plus 401:
+// Quay can return UNAUTHORIZED under parallel pull pressure with valid credentials.
 func isTransientError(err error) bool {
-	var transportErr *transport.Error
-	if errors.As(err, &transportErr) {
-		switch transportErr.StatusCode {
-		case http.StatusTooManyRequests,
-			http.StatusServiceUnavailable,
+	if errors.Is(err, docker.ErrTooManyRequests) {
+		return true
+	}
+	var unauth docker.ErrUnauthorizedForCredentials
+	if errors.As(err, &unauth) {
+		return true
+	}
+	var unexpected docker.UnexpectedHTTPStatusError
+	if errors.As(err, &unexpected) {
+		switch unexpected.StatusCode {
+		case http.StatusUnauthorized,
 			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
 			http.StatusGatewayTimeout:
 			return true
 		}
+		// Fall through: some errors may also unwrap to errcode.ErrorCoder.
 	}
-	return false
+	// Quay: "authentication required" via errcode UNAUTHORIZED (%.0w unwrap).
+	var coder errcode.ErrorCoder
+	return errors.As(err, &coder) && coder.ErrorCode() == errcode.ErrorCodeUnauthorized
 }
