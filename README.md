@@ -140,6 +140,37 @@ for each package. Use this when all `COPY` instructions targeting `/configs` use
 | Invalid package name (path traversal, empty) | Exits with error |
 | Destination path deeper than `/configs/<package-name>` (no `--catalog-path`) | Exits with error — not a valid FBC path |
 
+### `fbc validate`
+
+Resolves and inspects a file-based catalog (FBC) image, enforces the base-image
+allowlist, extracts the image filesystem, selects a bundled `opm` binary for the
+OCP version, and writes the processed digest list. Validation checks that run
+after setup in the Tekton `validate-fbc` task are not implemented yet in Go.
+
+```bash
+operator-foundry fbc validate \
+  --image-url <fbc-image-reference> \
+  --image-digest <fbc-image-digest> \
+  --images-processed-file <path-for-images-processed-json> \
+  [--output-dir <output-directory>] \
+  [--result-file <path-for-test-output-json>]
+```
+
+| Flag | Required |
+|---|---|
+| `--image-url` | Yes |
+| `--image-digest` | Yes |
+| `--output-dir` | No (reserved for later checks; unused after setup today) |
+| `--images-processed-file` | Yes |
+| `--result-file` | No (reserved for later checks; default stdout when used) |
+
+| Scenario | Behavior |
+|---|---|
+| Setup succeeds | Writes a JSON array of processed image digests to `--images-processed-file`, prints setup summary on stderr |
+| Post-setup validation checks | Reported as not implemented; command exits with an error |
+| Setup failure before extract (allowlist, labels, OCP/catalog path) | Exits with error; no extract temp directory is created |
+| Setup failure after extract (extract, catalog dir, opm) | Exits with error; temporary extract directory is removed |
+
 ---
 
 ### `make-result-json`
@@ -188,6 +219,7 @@ make clean   # remove build artifacts
 ./bin/operator-foundry fbc check-related-images-mediatype --help
 ./bin/operator-foundry fbc get-packages --help
 ./bin/operator-foundry fbc inject-lifecycle --help
+./bin/operator-foundry fbc validate --help
 ```
 
 ---
