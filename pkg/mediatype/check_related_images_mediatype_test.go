@@ -25,19 +25,17 @@ import (
 	"sync/atomic"
 	"testing"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 // ── Test helpers ───────────────────────────────────────────────────────────────
 
 type mockFetcher struct {
-	results map[string]*remote.Descriptor
+	results map[string]*ManifestResult
 	errors  map[string]error
 }
 
-func (m *mockFetcher) FetchManifest(_ context.Context, imageRef string) (*remote.Descriptor, error) {
+func (m *mockFetcher) FetchManifest(_ context.Context, imageRef string) (*ManifestResult, error) {
 	if err, ok := m.errors[imageRef]; ok {
 		return nil, err
 	}
@@ -47,38 +45,38 @@ func (m *mockFetcher) FetchManifest(_ context.Context, imageRef string) (*remote
 	return nil, fmt.Errorf("unexpected image ref in mock: %q", imageRef)
 }
 
-func makeDescriptor(mediaType types.MediaType) *remote.Descriptor {
-	return &remote.Descriptor{
-		Descriptor: v1.Descriptor{
-			MediaType: mediaType,
-		},
-	}
+func makeDescriptor(mediaType types.MediaType) *ManifestResult {
+	return &ManifestResult{MediaType: string(mediaType)}
 }
 
-func makeManifestListDescriptor(innerMediaTypes ...types.MediaType) *remote.Descriptor {
-	var manifests []v1.Descriptor
+func makeManifestListDescriptor(innerMediaTypes ...types.MediaType) *ManifestResult {
+	type entry struct {
+		MediaType string `json:"mediaType"`
+		Size      int64  `json:"size"`
+		Digest    string `json:"digest"`
+	}
+	doc := struct {
+		SchemaVersion int     `json:"schemaVersion"`
+		MediaType     string  `json:"mediaType"`
+		Manifests     []entry `json:"manifests"`
+	}{
+		SchemaVersion: 2,
+		MediaType:     string(types.DockerManifestList),
+	}
 	for i, mt := range innerMediaTypes {
-		manifests = append(manifests, v1.Descriptor{
-			MediaType: mt,
+		doc.Manifests = append(doc.Manifests, entry{
+			MediaType: string(mt),
 			Size:      100,
-			Digest: v1.Hash{
-				Algorithm: "sha256",
-				Hex:       fmt.Sprintf("%064d", i),
-			},
+			Digest:    fmt.Sprintf("sha256:%064d", i),
 		})
 	}
-	idx := v1.IndexManifest{
-		SchemaVersion: 2,
-		MediaType:     types.DockerManifestList,
-		Manifests:     manifests,
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		panic(err)
 	}
-	raw, _ := json.Marshal(idx)
-
-	return &remote.Descriptor{
-		Descriptor: v1.Descriptor{
-			MediaType: types.DockerManifestList,
-		},
-		Manifest: raw,
+	return &ManifestResult{
+		MediaType: string(types.DockerManifestList),
+		Manifest:  raw,
 	}
 }
 
@@ -87,7 +85,7 @@ type countingFetcherWrapper struct {
 	count atomic.Int64
 }
 
-func (f *countingFetcherWrapper) FetchManifest(ctx context.Context, imageRef string) (*remote.Descriptor, error) {
+func (f *countingFetcherWrapper) FetchManifest(ctx context.Context, imageRef string) (*ManifestResult, error) {
 	f.count.Add(1)
 	return f.inner.FetchManifest(ctx, imageRef)
 }
@@ -96,7 +94,7 @@ func (f *countingFetcherWrapper) FetchManifest(ctx context.Context, imageRef str
 // On the Nth call for an image, it returns responses[imageRef][N-1].
 // If N exceeds the slice length, the last response is repeated.
 type fetchResponse struct {
-	desc *remote.Descriptor
+	desc *ManifestResult
 	err  error
 	fn   func()
 }
@@ -107,7 +105,7 @@ type sequenceFetcher struct {
 	responses map[string][]fetchResponse
 }
 
-func (f *sequenceFetcher) FetchManifest(_ context.Context, imageRef string) (*remote.Descriptor, error) {
+func (f *sequenceFetcher) FetchManifest(_ context.Context, imageRef string) (*ManifestResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls[imageRef]++
@@ -129,7 +127,7 @@ func TestCheckRelatedImageMediaType(t *testing.T) {
 	tests := []struct {
 		name               string
 		imageRef           string
-		desc               *remote.Descriptor
+		desc               *ManifestResult
 		fetchErr           error
 		wantBrokenImage    string
 		wantWrongMediaType string
@@ -177,11 +175,9 @@ func TestCheckRelatedImageMediaType(t *testing.T) {
 		{
 			name:     "manifest list with invalid JSON body is broken",
 			imageRef: "quay.io/example/broken-list:v1",
-			desc: &remote.Descriptor{
-				Descriptor: v1.Descriptor{
-					MediaType: types.DockerManifestList,
-				},
-				Manifest: []byte("not valid json"),
+			desc: &ManifestResult{
+				MediaType: string(types.DockerManifestList),
+				Manifest:  []byte("not valid json"),
 			},
 			wantBrokenImage: "quay.io/example/broken-list:v1",
 		},
@@ -190,7 +186,7 @@ func TestCheckRelatedImageMediaType(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fetcher := &mockFetcher{
-				results: map[string]*remote.Descriptor{},
+				results: map[string]*ManifestResult{},
 				errors:  map[string]error{},
 			}
 			if tt.desc != nil {
@@ -207,6 +203,61 @@ func TestCheckRelatedImageMediaType(t *testing.T) {
 			}
 			if result.WrongMediaTypeImage != tt.wantWrongMediaType {
 				t.Errorf("got WrongMediaTypeImage=%q, want %q", result.WrongMediaTypeImage, tt.wantWrongMediaType)
+			}
+		})
+	}
+}
+
+// TestCheckRelatedImageMediaType_MultiArchDockerList visits the Docker manifest
+// list branch. The outer media type is the list. Child architecture is present
+// and ignored; only each child's mediaType is read.
+func TestCheckRelatedImageMediaType_MultiArchDockerList(t *testing.T) {
+	const imageRef = "quay.io/xdaile/opm_bug_copy@sha256:2ae963434f752ccb94974cc778d48526b7e42ae1d8916a2fe5851efe0a67e0c3"
+	tests := []struct {
+		name      string
+		manifest  string
+		wantWrong string
+	}{
+		{
+			name: "docker children pass",
+			manifest: `{
+				"schemaVersion": 2,
+				"mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+				"manifests": [
+					{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:fe668c5a2774d9daae0aa4f4d1016667ab671bef023f349174de0b3eba41df47","size":424,"platform":{"architecture":"amd64","os":"linux"}},
+					{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:03108ffff8f35276d565e149b6375ad6a1ee28d5fc5bc0c26fc9796aa00aea78","size":424,"platform":{"architecture":"arm64","os":"linux"}}
+				]
+			}`,
+		},
+		{
+			name: "one oci child is wrong mediaType",
+			manifest: `{
+				"schemaVersion": 2,
+				"mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+				"manifests": [
+					{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:fe668c5a2774d9daae0aa4f4d1016667ab671bef023f349174de0b3eba41df47","size":424,"platform":{"architecture":"amd64","os":"linux"}},
+					{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:f9b01502eb1cddd23c907c31bd98b2386ebf1226d8444481ed61cc73f8db275b","size":567,"platform":{"architecture":"arm64","os":"linux"}}
+				]
+			}`,
+			wantWrong: imageRef,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fetcher := &mockFetcher{
+				results: map[string]*ManifestResult{
+					imageRef: {
+						MediaType: string(types.DockerManifestList),
+						Manifest:  []byte(tt.manifest),
+					},
+				},
+			}
+			result := checkRelatedImageMediaType(context.Background(), imageRef, fetcher, "4.19")
+			if result.BrokenImage != "" {
+				t.Errorf("got BrokenImage=%q, want empty", result.BrokenImage)
+			}
+			if result.WrongMediaTypeImage != tt.wantWrong {
+				t.Errorf("got WrongMediaTypeImage=%q, want %q", result.WrongMediaTypeImage, tt.wantWrong)
 			}
 		})
 	}
@@ -351,7 +402,7 @@ func TestCheckRelatedImagesMediaType_EmptyImageList_Passes(t *testing.T) {
 
 func TestCheckRelatedImagesMediaType_MixedResults_CollectsAllFailures(t *testing.T) {
 	fetcher := &mockFetcher{
-		results: map[string]*remote.Descriptor{
+		results: map[string]*ManifestResult{
 			"quay.io/example/good:v1":  makeDescriptor(types.DockerManifestSchema2),
 			"quay.io/example/bad:v1":   makeDescriptor(types.OCIManifestSchema1),
 			"quay.io/example/multi:v1": makeManifestListDescriptor(types.DockerManifestSchema2, types.OCIManifestSchema1),
@@ -383,7 +434,7 @@ func TestCheckRelatedImagesMediaType_MixedResults_CollectsAllFailures(t *testing
 
 func TestCheckRelatedImagesMediaType_DuplicateImagesCheckedOnce(t *testing.T) {
 	fetcher := &mockFetcher{
-		results: map[string]*remote.Descriptor{
+		results: map[string]*ManifestResult{
 			"quay.io/example/img:v1": makeDescriptor(types.DockerManifestSchema2),
 		},
 	}
@@ -476,7 +527,7 @@ func TestCheckRelatedImagesMediaType_RetryBrokenBecomesWrongMediaType(t *testing
 // ── Batch tests: concurrency and context ───────────────────────────────────────
 
 func TestCheckRelatedImagesMediaType_ConcurrencyWithManyImages(t *testing.T) {
-	results := make(map[string]*remote.Descriptor)
+	results := make(map[string]*ManifestResult)
 	var images []string
 	for i := range 200 {
 		ref := fmt.Sprintf("quay.io/example/img-%d:v1", i)
@@ -541,7 +592,7 @@ func TestCheckRelatedImagesMediaType_CancelledDuringRetry_ReturnsError(t *testin
 
 func TestCheckRelatedImagesMediaType_EmptyManifestList_Passes(t *testing.T) {
 	fetcher := &mockFetcher{
-		results: map[string]*remote.Descriptor{
+		results: map[string]*ManifestResult{
 			"quay.io/example/empty-list:v1": makeManifestListDescriptor(),
 		},
 	}

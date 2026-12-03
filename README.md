@@ -56,6 +56,8 @@ path-segment prefix `source` wins, and the mirrored pullspec is built by
 replacing that source prefix with each mirror entry (suffix path, tag, and
 digest preserved).
 
+Registry credentials are resolved by `go.podman.io/image/v5`, the same lookup Skopeo uses.
+
 ```bash
 operator-foundry fbc check-related-images-mediatype \
   --ocp-version <version> \
