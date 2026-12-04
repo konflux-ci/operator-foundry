@@ -53,7 +53,7 @@ type mediaTypeCheckSingleResult struct {
 // check the values, and if there is DockerManifestList we also check its Image manifests
 //
 // Images are checked concurrently (up to 10 goroutines). Images that fail to fetch
-// are retried once after the first pass completes.
+// are retried once after the first pass completes, serially (one at a time).
 //
 // Returns (nil, err) if the OCP version is malformed or comparison fails.
 // Returns an empty MediaTypeCheckBatchResult if all images are compliant or
@@ -111,7 +111,7 @@ func CheckRelatedImagesMediaType(
 
 		// new context for the brokenImages retry pass
 		g2, retryCtx := errgroup.WithContext(ctx)
-		g2.SetLimit(max(goroutinesLimit/2, 1))
+		g2.SetLimit(1)
 
 		for _, relatedImage := range retryImages {
 			g2.Go(func() error {
