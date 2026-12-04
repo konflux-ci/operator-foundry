@@ -1,0 +1,133 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package fbcvalidation
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestWriteImagesProcessedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "processed.json")
+	digests := []string{testDigestAmd64, testDigestIndex}
+	if err := writeImagesProcessedFile(path, digests); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(digests) || got[0] != digests[0] || got[1] != digests[1] {
+		t.Fatalf("got %v, want %v", got, digests)
+	}
+}
+
+func TestWriteImagesProcessedFile_NilDigests(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "processed.json")
+	if err := writeImagesProcessedFile(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "[]\n" && string(data) != "[]" {
+		t.Fatalf("got %q, want JSON empty array", string(data))
+	}
+}
+
+func TestWriteImagesProcessedFile_CreatesParentDir(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "processed.json")
+	if err := writeImagesProcessedFile(path, []string{"sha256:abc"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
+	extract := fakeExtractFromTar(t)
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	binDir := t.TempDir()
+	opmPath := filepath.Join(binDir, "opm-v4.17")
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	processedPath := filepath.Join(dir, "images-processed.json")
+	var stderr bytes.Buffer
+
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:            testFBCRepository,
+		ImageDigest:         testDigestIndex,
+		OutputDir:           dir,
+		ImagesProcessedFile: processedPath,
+		Inspector:           inspector,
+		OPMBinDir:           binDir,
+		Stderr:              &stderr,
+		ExtractFilesystem:   extract,
+	})
+	if err == nil || !errors.Is(err, ErrValidationChecksNotImplemented) {
+		t.Fatalf("err = %v, want ErrValidationChecksNotImplemented", err)
+	}
+	if !strings.Contains(stderr.String(), "validation setup complete") {
+		t.Fatalf("stderr = %q, want setup complete message", stderr.String())
+	}
+	data, err := os.ReadFile(processedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || got[len(got)-1] != testDigestIndex {
+		t.Fatalf("processed digests = %v, want index digest included", got)
+	}
+}
+
+func TestValidate_AllowlistErrorLeavesNoProcessedFile(t *testing.T) {
+	inspector := inspectorForValidationSetup(t, "registry.example.com/disallowed:v4.17", testCatalogLabels())
+	dir := t.TempDir()
+	processedPath := filepath.Join(dir, "images-processed.json")
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:            testFBCRepository,
+		ImageDigest:         testDigestIndex,
+		ImagesProcessedFile: processedPath,
+		Inspector:           inspector,
+	})
+	if err == nil || !errors.Is(err, ErrBaseImageNotAllowed) {
+		t.Fatalf("err = %v, want ErrBaseImageNotAllowed", err)
+	}
+	if _, statErr := os.Stat(processedPath); !os.IsNotExist(statErr) {
+		t.Fatal("expected images-processed file to be absent")
+	}
+}
