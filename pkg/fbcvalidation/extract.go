@@ -27,6 +27,7 @@ import (
 	umocilayer "github.com/opencontainers/umoci/oci/layer"
 	"go.podman.io/image/v5/docker"
 	cimage "go.podman.io/image/v5/image"
+	"go.podman.io/image/v5/pkg/blobinfocache/memory"
 	"go.podman.io/image/v5/pkg/compression"
 	"go.podman.io/image/v5/types"
 )
@@ -64,9 +65,11 @@ func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, _ 
 		_ = img.Close()
 	}()
 
+	// containers/image records blob locations and does not accept a nil cache.
+	cache := memory.New()
 	// LayerInfos is ordered root layer first, then each successive layer.
 	for i, info := range img.LayerInfos() {
-		if err := unpackImageLayer(ctx, src, destDir, info); err != nil {
+		if err := unpackImageLayer(ctx, src, destDir, info, cache); err != nil {
 			return fmt.Errorf("unpack layer %d of %q: %w", i, imageRef, err)
 		}
 	}
@@ -86,8 +89,8 @@ func dockerImageReference(imageRef string) (types.ImageReference, error) {
 	return parsed, nil
 }
 
-func unpackImageLayer(ctx context.Context, src types.ImageSource, destDir string, info types.BlobInfo) error {
-	blob, _, err := src.GetBlob(ctx, info, nil)
+func unpackImageLayer(ctx context.Context, src types.ImageSource, destDir string, info types.BlobInfo, cache types.BlobInfoCache) error {
+	blob, _, err := src.GetBlob(ctx, info, cache)
 	if err != nil {
 		return fmt.Errorf("fetch blob %s: %w", info.Digest, err)
 	}
