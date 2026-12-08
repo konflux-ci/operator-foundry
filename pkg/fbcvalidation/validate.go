@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
 )
@@ -51,16 +52,22 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	remoteOpts := opts.RemoteOpts
 	inspector := opts.Inspector
 	if inspector == nil {
-		inspector = imagepkg.NewRemoteInspector(opts.RemoteOpts...)
+		// Same login as the media-type check: the Docker config on this machine.
+		// A caller-supplied Inspector or RemoteOpts is left unchanged.
+		if len(remoteOpts) == 0 {
+			remoteOpts = []remote.Option{remote.WithAuthFromKeychain(authn.DefaultKeychain)}
+		}
+		inspector = imagepkg.NewRemoteInspector(remoteOpts...)
 	}
 
 	setup, err := PrepareValidationEnv(ctx, inspector, ValidationSetupInput{
 		ImageURL:          opts.ImageURL,
 		ImageDigest:       opts.ImageDigest,
 		OPMBinDir:         opts.OPMBinDir,
-		RemoteOpts:        opts.RemoteOpts,
+		RemoteOpts:        remoteOpts,
 		ExtractFilesystem: opts.ExtractFilesystem,
 	})
 	if err != nil {
