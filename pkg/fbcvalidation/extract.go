@@ -17,58 +17,104 @@ limitations under the License.
 package fbcvalidation
 
 import (
-	"archive/tar"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/crane"
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	umocilayer "github.com/opencontainers/umoci/oci/layer"
+	"go.podman.io/image/v5/docker"
+	cimage "go.podman.io/image/v5/image"
+	"go.podman.io/image/v5/pkg/compression"
+	"go.podman.io/image/v5/types"
 )
 
-// ExtractFBCImageFilesystem exports the image root filesystem to destDir (layers + whiteouts).
-func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, remoteOpts ...remote.Option) error {
-	if strings.TrimSpace(imageRef) == "" {
-		return fmt.Errorf("image reference is empty")
+// ExtractFBCImageFilesystem pulls imageRef with containers/image and unpacks
+// each layer, oldest first, into destDir.
+//
+// remote.Option values are ignored. Registry auth comes from the default
+// containers/image system context, which can hold more than one credential for
+// the same registry. Layers are applied with umoci's rootless UnpackLayer so a
+// whiteout and a replacement file in the same layer both take effect
+// (.wh.configs followed by configs/new.yaml keeps configs/new.yaml).
+func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, _ ...remote.Option) error {
+	parsed, err := dockerImageReference(imageRef)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return fmt.Errorf("create extract directory: %w", err)
 	}
 
-	ref, err := name.ParseReference(imageRef, name.WeakValidation)
+	// Empty context uses containers/image defaults (docker config and
+	// containers auth), including multiple logins for one registry host.
+	sys := &types.SystemContext{}
+	src, err := parsed.NewImageSource(ctx, sys)
 	if err != nil {
-		return fmt.Errorf("parse image reference %q: %w", imageRef, err)
+		return fmt.Errorf("open image source %q: %w", imageRef, err)
 	}
-	opts := append(append([]remote.Option{}, remoteOpts...), remote.WithContext(ctx))
-	img, err := remote.Image(ref, opts...)
+	img, err := cimage.FromSource(ctx, sys, src)
 	if err != nil {
-		return fmt.Errorf("fetch image %q: %w", imageRef, err)
+		_ = src.Close()
+		return fmt.Errorf("read image %q: %w", imageRef, err)
 	}
-
-	tmpTar, err := os.CreateTemp("", "fbc-image-export-*.tar")
-	if err != nil {
-		return fmt.Errorf("create export tarball: %w", err)
-	}
-	tmpPath := tmpTar.Name()
 	defer func() {
-		_ = tmpTar.Close()
-		_ = os.Remove(tmpPath)
+		_ = img.Close()
 	}()
 
-	if err := crane.Export(img, tmpTar); err != nil {
-		return fmt.Errorf("export image %q filesystem: %w", imageRef, err)
-	}
-	if _, err := tmpTar.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind export tarball: %w", err)
-	}
-	if err := unpackTarFilesystem(tmpTar, destDir); err != nil {
-		return fmt.Errorf("unpack image %q: %w", imageRef, err)
+	// LayerInfos is ordered root layer first, then each successive layer.
+	for i, info := range img.LayerInfos() {
+		if err := unpackImageLayer(ctx, src, destDir, info); err != nil {
+			return fmt.Errorf("unpack layer %d of %q: %w", i, imageRef, err)
+		}
 	}
 	return nil
+}
+
+func dockerImageReference(imageRef string) (types.ImageReference, error) {
+	ref := strings.TrimSpace(imageRef)
+	ref = strings.TrimPrefix(ref, "docker://")
+	if ref == "" {
+		return nil, fmt.Errorf("image reference is empty")
+	}
+	parsed, err := docker.ParseReference("//" + ref)
+	if err != nil {
+		return nil, fmt.Errorf("parse image reference %q: %w", imageRef, err)
+	}
+	return parsed, nil
+}
+
+func unpackImageLayer(ctx context.Context, src types.ImageSource, destDir string, info types.BlobInfo) error {
+	blob, _, err := src.GetBlob(ctx, info, nil)
+	if err != nil {
+		return fmt.Errorf("fetch blob %s: %w", info.Digest, err)
+	}
+	defer func() {
+		_ = blob.Close()
+	}()
+
+	plain, _, err := compression.AutoDecompress(blob)
+	if err != nil {
+		return fmt.Errorf("decompress blob %s: %w", info.Digest, err)
+	}
+	defer func() {
+		_ = plain.Close()
+	}()
+
+	if err := umocilayer.UnpackLayer(destDir, plain, rootlessUnpackOptions()); err != nil {
+		return fmt.Errorf("apply blob %s: %w", info.Digest, err)
+	}
+	return nil
+}
+
+func rootlessUnpackOptions() *umocilayer.UnpackOptions {
+	return &umocilayer.UnpackOptions{
+		OnDiskFormat: umocilayer.DirRootfs{
+			MapOptions: umocilayer.MapOptions{Rootless: true},
+		},
+	}
 }
 
 func catalogDirFromExtractRoot(extractRoot, catalogConfigPath string) (string, error) {
@@ -78,14 +124,6 @@ func catalogDirFromExtractRoot(extractRoot, catalogConfigPath string) (string, e
 		return "", fmt.Errorf("catalog config path %q: %w", catalogConfigPath, err)
 	}
 	return catalogDir, nil
-}
-
-// extractDirMode returns directory permissions suitable for non-root extraction (e.g. operator-foundry USER 1001).
-// Image layers often ship directories like root/ as 0555; the owner still needs write access to unpack children.
-func extractDirMode(mode int64) os.FileMode {
-	m := os.FileMode(mode) & os.ModePerm
-	m |= 0o700
-	return m
 }
 
 func validateCatalogDirNonEmpty(catalogDir string) error {
@@ -106,131 +144,4 @@ func pathWithinDest(destDir, absPath string) error {
 		return fmt.Errorf("path %q escapes destination %q", absPath, destDir)
 	}
 	return nil
-}
-
-// assertResolvedWithinDest checks lexical containment and that existing path prefixes do not
-// resolve via symlinks outside destDir (multi-hop symlink chains).
-func assertResolvedWithinDest(destDir, absPath string) error {
-	if err := pathWithinDest(destDir, absPath); err != nil {
-		return err
-	}
-	root, err := filepath.EvalSymlinks(destDir)
-	if err != nil {
-		return fmt.Errorf("resolve destination root: %w", err)
-	}
-	resolved, err := filepath.EvalSymlinks(absPath)
-	if err == nil {
-		return pathWithinDest(root, resolved)
-	}
-	if !os.IsNotExist(err) {
-		return fmt.Errorf("resolve %q: %w", absPath, err)
-	}
-	rel, err := filepath.Rel(destDir, absPath)
-	if err != nil {
-		return fmt.Errorf("path %q is not under destination: %w", absPath, err)
-	}
-	current := destDir
-	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		current = filepath.Join(current, part)
-		if _, err := os.Lstat(current); err != nil {
-			if os.IsNotExist(err) {
-				break
-			}
-			return fmt.Errorf("stat %q: %w", current, err)
-		}
-		resolvedCurrent, err := filepath.EvalSymlinks(current)
-		if err != nil {
-			return fmt.Errorf("resolve %q: %w", current, err)
-		}
-		if err := pathWithinDest(root, resolvedCurrent); err != nil {
-			return fmt.Errorf("path %q resolves outside destination via symlinks: %w", current, err)
-		}
-		current = resolvedCurrent
-	}
-	return nil
-}
-
-func unpackTarFilesystem(r io.Reader, destDir string) error {
-	tr := tar.NewReader(r)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read tar entry: %w", err)
-		}
-
-		target := filepath.Join(destDir, filepath.Clean(header.Name))
-		if err := pathWithinDest(destDir, target); err != nil {
-			return fmt.Errorf("tar entry %q: %w", header.Name, err)
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := assertResolvedWithinDest(destDir, target); err != nil {
-				return fmt.Errorf("tar entry %q: %w", header.Name, err)
-			}
-			if err := os.MkdirAll(target, extractDirMode(header.Mode)); err != nil {
-				return fmt.Errorf("create directory %q: %w", target, err)
-			}
-		case tar.TypeReg:
-			if err := assertResolvedWithinDest(destDir, target); err != nil {
-				return fmt.Errorf("tar entry %q: %w", header.Name, err)
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create parent directory for %q: %w", target, err)
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
-			if err != nil {
-				return fmt.Errorf("create file %q: %w", target, err)
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				_ = f.Close()
-				return fmt.Errorf("write file %q: %w", target, err)
-			}
-			if err := f.Close(); err != nil {
-				return fmt.Errorf("close file %q: %w", target, err)
-			}
-		case tar.TypeLink:
-			if err := assertResolvedWithinDest(destDir, target); err != nil {
-				return fmt.Errorf("tar entry %q: %w", header.Name, err)
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create parent directory for hard link %q: %w", target, err)
-			}
-			linkTarget := filepath.Join(destDir, filepath.Clean(header.Linkname))
-			if err := pathWithinDest(destDir, linkTarget); err != nil {
-				return fmt.Errorf("tar hard link %q target %q: %w", header.Name, header.Linkname, err)
-			}
-			if err := assertResolvedWithinDest(destDir, linkTarget); err != nil {
-				return fmt.Errorf("tar hard link %q target %q: %w", header.Name, header.Linkname, err)
-			}
-			if err := os.Link(linkTarget, target); err != nil {
-				return fmt.Errorf("create hard link %q -> %q: %w", target, linkTarget, err)
-			}
-		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return fmt.Errorf("create parent directory for symlink %q: %w", target, err)
-			}
-			if filepath.IsAbs(header.Linkname) {
-				return fmt.Errorf("tar symlink %q: absolute symlink target %q not allowed", header.Name, header.Linkname)
-			}
-			resolved := filepath.Clean(filepath.Join(filepath.Dir(target), header.Linkname))
-			if err := pathWithinDest(destDir, resolved); err != nil {
-				return fmt.Errorf("tar symlink %q target %q: %w", header.Name, header.Linkname, err)
-			}
-			if err := os.Symlink(header.Linkname, target); err != nil {
-				return fmt.Errorf("create symlink %q -> %q: %w", target, header.Linkname, err)
-			}
-			if err := assertResolvedWithinDest(destDir, target); err != nil {
-				return fmt.Errorf("tar symlink %q: %w", header.Name, err)
-			}
-		default:
-			// Skip unsupported entry types (devices, fifos, etc.).
-		}
-	}
 }

@@ -17,8 +17,6 @@ limitations under the License.
 package fbcvalidation
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -71,30 +69,11 @@ func testCatalogLabels() map[string]string {
 func fakeExtractFromTar(t *testing.T) ImageFilesystemExtractor {
 	t.Helper()
 	return func(_ context.Context, _, destDir string, _ ...remote.Option) error {
-		var buf bytes.Buffer
-		tw := tar.NewWriter(&buf)
-		if err := tw.WriteHeader(&tar.Header{
-			Name:     "configs/",
-			Typeflag: tar.TypeDir,
-			Mode:     0o755,
-		}); err != nil {
+		catalogDir := filepath.Join(destDir, "configs")
+		if err := os.MkdirAll(catalogDir, 0o755); err != nil {
 			return err
 		}
-		if err := tw.WriteHeader(&tar.Header{
-			Name:     "configs/catalog.yaml",
-			Typeflag: tar.TypeReg,
-			Mode:     0o644,
-			Size:     4,
-		}); err != nil {
-			return err
-		}
-		if _, err := tw.Write([]byte("foo\n")); err != nil {
-			return err
-		}
-		if err := tw.Close(); err != nil {
-			return err
-		}
-		return unpackTarFilesystem(&buf, destDir)
+		return os.WriteFile(filepath.Join(catalogDir, "catalog.yaml"), []byte("foo\n"), 0o644)
 	}
 }
 
@@ -228,7 +207,7 @@ func TestPrepareValidationEnv_HappyPath(t *testing.T) {
 	if result.OPMBinary != opmPath {
 		t.Fatalf("OPMBinary = %q, want %q", result.OPMBinary, opmPath)
 	}
-	wantCatalog := filepath.Join(result.ExtractRoot, "configs")
+	wantCatalog := filepath.Join(result.extractRoot, "configs")
 	if result.CatalogDir != wantCatalog {
 		t.Fatalf("CatalogDir = %q, want %q", result.CatalogDir, wantCatalog)
 	}

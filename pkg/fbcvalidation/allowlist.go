@@ -21,7 +21,7 @@ import (
 	"strings"
 )
 
-// allowedFBCBaseRepositories matches validate-fbc v0.3 extract-and-validate Bash allowlist.
+// allowedFBCBaseRepositories is the validate-fbc base-image allowlist for v0.3 and v0.4.
 var allowedFBCBaseRepositories = []string{
 	"registry.redhat.io/openshift4/ose-operator-registry",
 	"registry.redhat.io/openshift4/ose-operator-registry-rhel9",

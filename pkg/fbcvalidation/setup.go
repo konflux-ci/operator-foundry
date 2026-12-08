@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
+	"github.com/konflux-ci/operator-foundry/pkg/ocp"
 )
 
 // ImageFilesystemExtractor exports an FBC image root filesystem into destDir.
@@ -44,17 +45,18 @@ type ValidationSetupResult struct {
 	PrimaryOCP  string
 	CatalogPath string
 	CatalogDir  string
-	ExtractRoot string
+	extractRoot string
 	OPMBinary   string
-	cleanup     func() error
 }
 
-// Cleanup removes temporary resources from setup.
+// Cleanup removes the temporary extract directory.
 func (r *ValidationSetupResult) Cleanup() error {
-	if r == nil || r.cleanup == nil {
+	if r == nil || r.extractRoot == "" {
 		return nil
 	}
-	return r.cleanup()
+	err := os.RemoveAll(r.extractRoot)
+	r.extractRoot = ""
+	return err
 }
 
 // PrepareValidationEnv runs validate-fbc setup: image resolution, allowlist, OCP/catalog, extract, bundled opm.
@@ -77,7 +79,7 @@ func PrepareValidationEnv(ctx context.Context, inspector imagepkg.ImageInspector
 		return nil, fmt.Errorf("inspect source image %q: %w", setup.SourceImageRef, err)
 	}
 
-	ocpVersions, err := ResolveOCPVersionsFromFBCImage(inspect.Labels, setup.BaseImageTag)
+	ocpVersions, err := ocp.GetOCPVersionsFromFBCFragment(inspect.Labels, setup.BaseImageTag)
 	if err != nil {
 		return nil, fmt.Errorf("resolve OCP version: %w", err)
 	}
@@ -100,10 +102,7 @@ func PrepareValidationEnv(ctx context.Context, inspector imagepkg.ImageInspector
 		OCPVersions: ocpVersions,
 		PrimaryOCP:  primaryOCP,
 		CatalogPath: catalogPath,
-		ExtractRoot: extractRoot,
-	}
-	result.cleanup = func() error {
-		return os.RemoveAll(extractRoot)
+		extractRoot: extractRoot,
 	}
 
 	extractFn := input.ExtractFilesystem

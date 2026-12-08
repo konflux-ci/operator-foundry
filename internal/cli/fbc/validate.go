@@ -23,6 +23,7 @@ import (
 
 func newValidateCmd() *cobra.Command {
 	var imageURL, imageDigest, outputDir, resultFile, imagesProcessedFile string
+	var ignoreChecks []string
 
 	cmd := &cobra.Command{
 		Use:   "validate",
@@ -33,6 +34,7 @@ func newValidateCmd() *cobra.Command {
 				ImageURL:            imageURL,
 				ImageDigest:         imageDigest,
 				OutputDir:           outputDir,
+				IgnoreChecks:        ignoreChecks,
 				ImagesProcessedFile: imagesProcessedFile,
 				ResultFile:          resultFile,
 				Stderr:              cmd.ErrOrStderr(),
@@ -42,11 +44,12 @@ func newValidateCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&imageURL, "image-url", "", "Reference to the FBC image (required)")
 	cmd.Flags().StringVar(&imageDigest, "image-digest", "", "Digest of the FBC image (required)")
-	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for catalog.json and related-images.json (reserved for later checks)")
+	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for catalog.json and related-images.json (required)")
+	cmd.Flags().StringSliceVar(&ignoreChecks, "ignore-checks", nil, "Names of validate-fbc checks to skip; unused until post-setup checks land")
 	cmd.Flags().StringVar(&resultFile, "result-file", "", "Path for the TEST_OUTPUT result (default: stdout)")
 	cmd.Flags().StringVar(&imagesProcessedFile, "images-processed-file", "", "Path for the IMAGES_PROCESSED result (required)")
 
-	for _, flag := range []string{"image-url", "image-digest", "images-processed-file"} {
+	for _, flag := range []string{"image-url", "image-digest", "output-dir", "images-processed-file"} {
 		if err := cmd.MarkFlagRequired(flag); err != nil {
 			panic(err)
 		}

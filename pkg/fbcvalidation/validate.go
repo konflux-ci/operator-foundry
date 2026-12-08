@@ -30,9 +30,12 @@ import (
 
 // ValidateOptions contains inputs for operator-foundry fbc validate.
 type ValidateOptions struct {
-	ImageURL            string
-	ImageDigest         string
-	OutputDir           string
+	ImageURL    string
+	ImageDigest string
+	OutputDir   string
+	// IgnoreChecks names validate-fbc checks to skip. The CLI accepts the flag;
+	// checks are not applied until the post-setup checks land.
+	IgnoreChecks        []string
 	ImagesProcessedFile string
 	ResultFile          string
 	Stderr              io.Writer

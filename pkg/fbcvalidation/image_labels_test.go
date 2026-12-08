@@ -43,63 +43,8 @@ func TestResolveCatalogConfigPath(t *testing.T) {
 	}
 }
 
-func TestResolveOCPVersionsFromFBCImage_FromLabel(t *testing.T) {
-	versions, err := ResolveOCPVersionsFromFBCImage(map[string]string{
-		labelFBCOpenShiftVersion: `["4.20","4.21"]`,
-	}, "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(versions) != 2 || versions[0] != "4.20" || versions[1] != "4.21" {
-		t.Fatalf("got %#v", versions)
-	}
-
-	versions, err = ResolveOCPVersionsFromFBCImage(map[string]string{
-		labelFBCOpenShiftVersion: `["v4.20"," v4.21 "]`,
-	}, "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(versions) != 2 || versions[0] != "4.20" || versions[1] != "4.21" {
-		t.Fatalf("got %#v, want v-prefix and whitespace stripped", versions)
-	}
-}
-
-func TestResolveOCPVersionsFromFBCImage_FromBaseTag(t *testing.T) {
-	versions, err := ResolveOCPVersionsFromFBCImage(nil, "v4.17")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(versions) != 1 || versions[0] != "4.17" {
-		t.Fatalf("got %#v", versions)
-	}
-}
-
-func TestResolveOCPVersionsFromFBCImage_Errors(t *testing.T) {
-	_, err := ResolveOCPVersionsFromFBCImage(nil, "")
-	if err == nil {
-		t.Fatal("expected error for nil labels and empty base tag")
-	}
-	_, err = ResolveOCPVersionsFromFBCImage(map[string]string{}, "")
-	if err == nil {
-		t.Fatal("expected error for empty labels and empty base tag")
-	}
-	_, err = ResolveOCPVersionsFromFBCImage(map[string]string{
-		labelFBCOpenShiftVersion: "not-json",
-	}, "")
-	if err == nil {
-		t.Fatal("expected error for malformed JSON label")
-	}
-	_, err = ResolveOCPVersionsFromFBCImage(map[string]string{
-		labelFBCOpenShiftVersion: "[]",
-	}, "")
-	if err == nil {
-		t.Fatal("expected error for empty JSON array label")
-	}
-}
-
 func TestPrimaryOCPVersionForOPM(t *testing.T) {
-	got, err := PrimaryOCPVersionForOPM([]string{"4.20", "4.21", "5.0"})
+	got, err := PrimaryOCPVersionForOPM([]string{"v4.20", "4.21", "v5.0"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

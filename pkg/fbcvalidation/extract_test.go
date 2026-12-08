@@ -22,216 +22,45 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	umocilayer "github.com/opencontainers/umoci/oci/layer"
 )
 
-func TestUnpackTarFilesystem_WritesFilesAndDirs(t *testing.T) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "configs/",
-		Typeflag: tar.TypeDir,
-		Mode:     0o755,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "configs/catalog.yaml",
-		Typeflag: tar.TypeReg,
-		Mode:     0o644,
-		Size:     4,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte("foo\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	dest := t.TempDir()
-	if err := unpackTarFilesystem(&buf, dest); err != nil {
-		t.Fatalf("unpackTarFilesystem: %v", err)
-	}
-	catalogFile := filepath.Join(dest, "configs", "catalog.yaml")
-	if _, err := os.Stat(catalogFile); err != nil {
-		t.Fatalf("expected catalog file: %v", err)
+func TestExtractFBCImageFilesystem_EmptyRef(t *testing.T) {
+	if err := ExtractFBCImageFilesystem(t.Context(), "  ", t.TempDir()); err == nil {
+		t.Fatal("expected error for empty image reference")
 	}
 }
 
-func TestUnpackTarFilesystem_CreatesChildrenUnderReadOnlyRootDir(t *testing.T) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "root/",
-		Typeflag: tar.TypeDir,
-		Mode:     0o555,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "root/buildinfo",
-		Typeflag: tar.TypeReg,
-		Mode:     0o644,
-		Size:     3,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte("ver")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
+// A newer layer that whiteouts configs/ and then adds configs/new.yaml must
+// keep the new file. crane.Export walks newest-to-oldest and can drop it.
+func TestUnpackLayer_WhiteoutThenRewriteInSameLayer(t *testing.T) {
+	dest := t.TempDir()
+	base := tarLayer(t, tarEntry{name: "configs/", typeflag: tar.TypeDir, mode: 0o755}, tarEntry{
+		name: "configs/old.yaml", typeflag: tar.TypeReg, mode: 0o644, body: []byte("old\n"),
+	})
+	if err := umocilayer.UnpackLayer(dest, base, rootlessUnpackOptions()); err != nil {
+		t.Fatalf("unpack base layer: %v", err)
 	}
 
-	dest := t.TempDir()
-	if err := unpackTarFilesystem(&buf, dest); err != nil {
-		t.Fatalf("unpackTarFilesystem: %v", err)
+	upper := tarLayer(t,
+		tarEntry{name: ".wh.configs", typeflag: tar.TypeReg, mode: 0o644},
+		tarEntry{name: "configs/new.yaml", typeflag: tar.TypeReg, mode: 0o644, body: []byte("new\n")},
+	)
+	if err := umocilayer.UnpackLayer(dest, upper, rootlessUnpackOptions()); err != nil {
+		t.Fatalf("unpack upper layer: %v", err)
 	}
-	buildinfo := filepath.Join(dest, "root", "buildinfo")
-	if _, err := os.Stat(buildinfo); err != nil {
-		t.Fatalf("expected buildinfo file: %v", err)
-	}
-}
 
-func TestUnpackTarFilesystem_RejectsHardLinkOutsideDest(t *testing.T) {
-	dest := t.TempDir()
-	escapePath := filepath.Join(dest, "inside", "link")
-	if err := os.MkdirAll(filepath.Dir(escapePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	relOutside, err := filepath.Rel(dest, outside)
+	newPath := filepath.Join(dest, "configs", "new.yaml")
+	got, err := os.ReadFile(newPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("configs/new.yaml after whiteout: %v", err)
 	}
-
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "inside/link",
-		Typeflag: tar.TypeLink,
-		Linkname: relOutside,
-	}); err != nil {
-		t.Fatal(err)
+	if string(got) != "new\n" {
+		t.Fatalf("configs/new.yaml = %q, want new", got)
 	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := unpackTarFilesystem(&buf, dest); err == nil {
-		t.Fatal("expected error for hard link outside dest")
-	}
-}
-
-func TestUnpackTarFilesystem_RejectsAbsoluteSymlink(t *testing.T) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "evil",
-		Typeflag: tar.TypeSymlink,
-		Linkname: "/etc/passwd",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	dest := t.TempDir()
-	if err := unpackTarFilesystem(&buf, dest); err == nil {
-		t.Fatal("expected error for absolute symlink")
-	}
-}
-
-func TestUnpackTarFilesystem_RejectsSymlinkEscape(t *testing.T) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "sub/link",
-		Typeflag: tar.TypeSymlink,
-		Linkname: "../../outside",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	dest := t.TempDir()
-	if err := unpackTarFilesystem(&buf, dest); err == nil {
-		t.Fatal("expected error for escaping symlink")
-	}
-}
-
-func TestUnpackTarFilesystem_RejectsChainedSymlinkEscape(t *testing.T) {
-	dest := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dest, "configs"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dest, "configs", "vault"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../../..", filepath.Join(dest, "configs", "vault", "escape")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("vault/escape", filepath.Join(dest, "configs", "pivot")); err != nil {
-		t.Fatal(err)
-	}
-
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "configs/pivot/secret.txt",
-		Typeflag: tar.TypeReg,
-		Mode:     0o644,
-		Size:     3,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write([]byte("bad")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dest, "configs", "pivot", "secret.txt")
-	if err := assertResolvedWithinDest(dest, target); err == nil {
-		t.Fatal("expected assertResolvedWithinDest error for chained symlink escape")
-	}
-	if err := unpackTarFilesystem(&buf, dest); err == nil {
-		t.Fatal("expected error for chained symlink escape")
-	}
-}
-
-func TestUnpackTarFilesystem_AllowsInBoundsSymlink(t *testing.T) {
-	dest := t.TempDir()
-	targetFile := filepath.Join(dest, "configs", "catalog.yaml")
-	if err := os.MkdirAll(filepath.Dir(targetFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(targetFile, []byte("data"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "configs/link",
-		Typeflag: tar.TypeSymlink,
-		Linkname: "catalog.yaml",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := unpackTarFilesystem(&buf, dest); err != nil {
-		t.Fatalf("unpackTarFilesystem: %v", err)
-	}
-	linkPath := filepath.Join(dest, "configs", "link")
-	if st, err := os.Lstat(linkPath); err != nil || st.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("expected symlink at %s", linkPath)
+	if _, err := os.Stat(filepath.Join(dest, "configs", "old.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("old.yaml still present, stat err = %v", err)
 	}
 }
 
@@ -263,4 +92,38 @@ func TestValidateCatalogDirNonEmpty(t *testing.T) {
 	if err := validateCatalogDirNonEmpty(dir); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+type tarEntry struct {
+	name     string
+	typeflag byte
+	mode     int64
+	body     []byte
+}
+
+func tarLayer(t *testing.T, entries ...tarEntry) *bytes.Reader {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, entry := range entries {
+		hdr := &tar.Header{
+			Name:     entry.name,
+			Typeflag: entry.typeflag,
+			Mode:     entry.mode,
+			Size:     int64(len(entry.body)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if len(entry.body) == 0 {
+			continue
+		}
+		if _, err := tw.Write(entry.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.NewReader(buf.Bytes())
 }

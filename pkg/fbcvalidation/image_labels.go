@@ -17,17 +17,13 @@ limitations under the License.
 package fbcvalidation
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/konflux-ci/operator-foundry/pkg/ocp"
 )
 
-const (
-	labelFBCOpenShiftVersion = "com.redhat.fbc.openshift.version"
-	labelFBCIndexConfigs     = "operators.operatorframework.io.index.configs.v1"
-)
+const labelFBCIndexConfigs = "operators.operatorframework.io.index.configs.v1"
 
 // ResolveCatalogConfigPath returns the catalog directory path from image labels.
 func ResolveCatalogConfigPath(labels map[string]string) (string, error) {
@@ -41,33 +37,9 @@ func ResolveCatalogConfigPath(labels map[string]string) (string, error) {
 	return path, nil
 }
 
-// ResolveOCPVersionsFromFBCImage returns targeted OCP versions from the built FBC image.
-// It prefers com.redhat.fbc.openshift.version and falls back to the base image tag.
-func ResolveOCPVersionsFromFBCImage(labels map[string]string, baseImageTag string) ([]string, error) {
-	versions, err := ocpVersionsFromImageLabel(labels)
-	if err != nil {
-		return nil, err
-	}
-	if len(versions) == 0 {
-		version, err := ocpVersionFromBaseTag(baseImageTag)
-		if err != nil {
-			return nil, fmt.Errorf("could not get OCP version from FBC image: %w", err)
-		}
-		versions = []string{version}
-	}
-
-	normalized := make([]string, 0, len(versions))
-	for _, v := range versions {
-		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-		if err := ocp.ValidateOCPVersion(v); err != nil {
-			return nil, err
-		}
-		normalized = append(normalized, v)
-	}
-	return normalized, nil
-}
-
 // PrimaryOCPVersionForOPM picks the highest OCP version for bundled opm selection.
+// A leading "v" from dev.konflux-ci.fbc.openshift.versions is stripped so the
+// result matches bundled names such as opm-v4.17.
 func PrimaryOCPVersionForOPM(versions []string) (string, error) {
 	if len(versions) == 0 {
 		return "", fmt.Errorf("no OCP versions provided")
@@ -82,35 +54,5 @@ func PrimaryOCPVersionForOPM(versions []string) (string, error) {
 			primary = v
 		}
 	}
-	return primary, nil
-}
-
-func ocpVersionsFromImageLabel(labels map[string]string) ([]string, error) {
-	if labels == nil {
-		return nil, nil
-	}
-	raw := strings.TrimSpace(labels[labelFBCOpenShiftVersion])
-	if raw == "" {
-		return nil, nil
-	}
-	var versions []string
-	if err := json.Unmarshal([]byte(raw), &versions); err != nil {
-		return nil, fmt.Errorf("label %q must contain a valid JSON array: %w", labelFBCOpenShiftVersion, err)
-	}
-	if len(versions) == 0 {
-		return nil, fmt.Errorf("label %q must contain a non-empty JSON array", labelFBCOpenShiftVersion)
-	}
-	return versions, nil
-}
-
-func ocpVersionFromBaseTag(tag string) (string, error) {
-	tag = strings.TrimSpace(tag)
-	if tag == "" {
-		return "", fmt.Errorf("base image tag is empty")
-	}
-	version := strings.TrimPrefix(tag, "v")
-	if err := ocp.ValidateOCPVersion(version); err != nil {
-		return "", fmt.Errorf("base image tag %q is not a valid OCP version: %w", tag, err)
-	}
-	return version, nil
+	return strings.TrimPrefix(strings.TrimSpace(primary), "v"), nil
 }
