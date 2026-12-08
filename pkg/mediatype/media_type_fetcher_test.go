@@ -83,6 +83,11 @@ func TestIsTransientError(t *testing.T) {
 			expected: true,
 		},
 		{
+			name:     "429 UnexpectedHTTPStatusError",
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusTooManyRequests},
+			expected: true,
+		},
+		{
 			name:     "503 Service Unavailable",
 			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusServiceUnavailable},
 			expected: true,
@@ -122,6 +127,11 @@ func TestIsTransientError(t *testing.T) {
 		{
 			name:     "401 errcode UNAUTHORIZED",
 			err:      fmt.Errorf("%s%w", "authentication required", errcode.ErrorCodeUnauthorized),
+			expected: true,
+		},
+		{
+			name:     "429 errcode TOOMANYREQUESTS",
+			err:      fmt.Errorf("%s%w", "too many requests", errcode.ErrorCodeTooManyRequests),
 			expected: true,
 		},
 		{
@@ -364,5 +374,43 @@ func TestFetchManifest_502BadGateway_Retries(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Errorf("expected 3 manifest calls (2 fail + 1 success), got %d", calls.Load())
+	}
+}
+
+func TestFetchManifest_DigestMismatch_ReturnsError(t *testing.T) {
+	// Digest-pinned pullspecs must verify returned manifest bytes against the digest in
+	// the reference. src.GetManifest skips that check; UnparsedInstance.Manifest does not.
+	manifest := `{"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "size": 2, "digest": "sha256:44136fa355b311bfa3a0d57ea7b4cbb4a5a0ae0e29a269c30a6c4e9b1e57c3c8"}, "layers": []}`
+	actualDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(manifest)))
+	wrongDigest := "sha256:" + strings.Repeat("0", 64)
+	if wrongDigest == actualDigest {
+		t.Fatal("test setup error: wrongDigest unexpectedly equals actualDigest")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+			w.Header().Set("Docker-Content-Digest", actualDigest)
+			_, _ = w.Write([]byte(manifest))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	addr := strings.TrimPrefix(server.URL, "http://")
+	fetcher := newTestFetcher(t, 5*time.Second)
+	_, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo@%s", addr, wrongDigest))
+	if err == nil {
+		t.Fatal("expected digest mismatch to return a fetch error, got nil")
+	}
+	if !strings.Contains(err.Error(), "failed to fetch image manifest") {
+		t.Errorf("expected wrapped fetch error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "Manifest does not match provided manifest digest") {
+		t.Errorf("expected digest verification failure, got: %v", err)
 	}
 }

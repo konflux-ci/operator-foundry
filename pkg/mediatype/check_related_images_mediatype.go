@@ -18,6 +18,7 @@ package mediatype
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
 	"sync"
@@ -26,6 +27,20 @@ import (
 	"github.com/konflux-ci/operator-foundry/pkg/ocp"
 	"golang.org/x/sync/errgroup"
 )
+
+// dockerManifestList is the subset of a Docker manifest list this check reads.
+// Parsing is json.Unmarshal of manifests[].mediaType. That matches
+// go-containerregistry IndexManifest, which is json.Decode and does not
+// validate schema version, digests, or child sizes.
+//
+// ImageIndex only returned an error for media types other than a list or index.
+// This function is called only after the media type is already DockerManifestList,
+// so that error ("failed to read manifest list as index image") could not fire.
+type dockerManifestList struct {
+	Manifests []struct {
+		MediaType string `json:"mediaType"`
+	} `json:"manifests"`
+}
 
 const (
 	// first OCP version that supports OCI mediaType natively
@@ -53,7 +68,7 @@ type mediaTypeCheckSingleResult struct {
 // check the values, and if there is DockerManifestList we also check its Image manifests
 //
 // Images are checked concurrently (up to 10 goroutines). Images that fail to fetch
-// are retried once after the first pass completes, serially (one at a time).
+// are retried once after the first pass completes.
 //
 // Returns (nil, err) if the OCP version is malformed or comparison fails.
 // Returns an empty MediaTypeCheckBatchResult if all images are compliant or
@@ -111,7 +126,7 @@ func CheckRelatedImagesMediaType(
 
 		// new context for the brokenImages retry pass
 		g2, retryCtx := errgroup.WithContext(ctx)
-		g2.SetLimit(1)
+		g2.SetLimit(max(goroutinesLimit/2, 1))
 
 		for _, relatedImage := range retryImages {
 			g2.Go(func() error {
@@ -153,7 +168,7 @@ func checkRelatedImageMediaType(ctx context.Context, relatedImage string, fetche
 		}
 	}
 
-	switch imageMediaTypeDescriptor.MediaType {
+	switch types.MediaType(imageMediaTypeDescriptor.MediaType) {
 
 	// application/vnd.docker.distribution.manifest.v2+json
 	// Docker V2 — compatible, nothing to do
@@ -174,19 +189,8 @@ func checkRelatedImageMediaType(ctx context.Context, relatedImage string, fetche
 	// application/vnd.docker.distribution.manifest.list.v2+json
 	// Multi-arch — need to check each inner manifest
 	case types.DockerManifestList:
-		idx, err := imageMediaTypeDescriptor.ImageIndex()
-		if err != nil {
-			slog.Warn(
-				"failed to read manifest list as index image",
-				"error", err,
-				"ocpVersion", ocpVersion,
-				"relatedImage", relatedImage,
-				"mediaType", imageMediaTypeDescriptor.MediaType,
-			)
-			return mediaTypeCheckSingleResult{BrokenImage: relatedImage}
-		}
-		idxManifest, err := idx.IndexManifest()
-		if err != nil {
+		var list dockerManifestList
+		if err := json.Unmarshal(imageMediaTypeDescriptor.Manifest, &list); err != nil {
 			slog.Warn(
 				"failed to parse index manifest",
 				"error", err,
@@ -196,8 +200,8 @@ func checkRelatedImageMediaType(ctx context.Context, relatedImage string, fetche
 			)
 			return mediaTypeCheckSingleResult{BrokenImage: relatedImage}
 		}
-		for _, manifest := range idxManifest.Manifests {
-			if manifest.MediaType != types.DockerManifestSchema2 {
+		for _, manifest := range list.Manifests {
+			if types.MediaType(manifest.MediaType) != types.DockerManifestSchema2 {
 				slog.Warn(
 					"inner manifest mediaType is incompatible with ocp version < 4.21, rebuild or re-push the image using Docker V2 manifests",
 					"ocpVersion", ocpVersion,
