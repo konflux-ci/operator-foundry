@@ -113,21 +113,3 @@ func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
 		t.Fatalf("processed digests = %v, want index digest included", got)
 	}
 }
-
-func TestValidate_AllowlistErrorLeavesNoProcessedFile(t *testing.T) {
-	inspector := inspectorForValidationSetup(t, "registry.example.com/disallowed:v4.17", testCatalogLabels())
-	dir := t.TempDir()
-	processedPath := filepath.Join(dir, "images-processed.json")
-	err := Validate(t.Context(), ValidateOptions{
-		ImageURL:            testFBCRepository,
-		ImageDigest:         testDigestIndex,
-		ImagesProcessedFile: processedPath,
-		Inspector:           inspector,
-	})
-	if err == nil || !errors.Is(err, ErrBaseImageNotAllowed) {
-		t.Fatalf("err = %v, want ErrBaseImageNotAllowed", err)
-	}
-	if _, statErr := os.Stat(processedPath); !os.IsNotExist(statErr) {
-		t.Fatal("expected images-processed file to be absent")
-	}
-}

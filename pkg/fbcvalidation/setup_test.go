@@ -156,6 +156,33 @@ func TestPrepareValidationEnv_CatalogPathOutsideExtractRoot(t *testing.T) {
 	}
 }
 
+func TestPrepareValidationEnv_CatalogSymlinkEscapesExtractRoot(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "catalog.yaml"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	before := countExtractTempDirs()
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+		ExtractFilesystem: func(_ context.Context, _, destDir string, _ ...remote.Option) error {
+			return os.Symlink(outside, filepath.Join(destDir, "configs"))
+		},
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "resolve catalog directory") {
+		t.Fatalf("err = %v, want catalog symlink rejection", err)
+	}
+	after := countExtractTempDirs()
+	if after != before {
+		t.Fatalf("temp extract dirs before=%d after=%d, want unchanged (cleanup)", before, after)
+	}
+}
+
 func TestPrepareValidationEnv_OPMMissingCleansTemp(t *testing.T) {
 	extract := fakeExtractFromTar(t)
 	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
@@ -207,7 +234,10 @@ func TestPrepareValidationEnv_HappyPath(t *testing.T) {
 	if result.OPMBinary != opmPath {
 		t.Fatalf("OPMBinary = %q, want %q", result.OPMBinary, opmPath)
 	}
-	wantCatalog := filepath.Join(result.extractRoot, "configs")
+	wantCatalog, err := filepath.EvalSymlinks(filepath.Join(result.extractRoot, "configs"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if result.CatalogDir != wantCatalog {
 		t.Fatalf("CatalogDir = %q, want %q", result.CatalogDir, wantCatalog)
 	}

@@ -66,11 +66,17 @@ func TestUnpackLayer_WhiteoutThenRewriteInSameLayer(t *testing.T) {
 
 func TestCatalogDirFromExtractRoot(t *testing.T) {
 	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	got, err := catalogDirFromExtractRoot(root, "/configs")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := filepath.Join(root, "configs")
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "configs"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

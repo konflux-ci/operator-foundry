@@ -126,7 +126,18 @@ func catalogDirFromExtractRoot(extractRoot, catalogConfigPath string) (string, e
 	if err := pathWithinDest(extractRoot, catalogDir); err != nil {
 		return "", fmt.Errorf("catalog config path %q: %w", catalogConfigPath, err)
 	}
-	return catalogDir, nil
+	resolvedRoot, err := filepath.EvalSymlinks(extractRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve extract root: %w", err)
+	}
+	resolvedCatalog, err := filepath.EvalSymlinks(catalogDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve catalog directory %q: %w", catalogConfigPath, err)
+	}
+	if err := pathWithinDest(resolvedRoot, resolvedCatalog); err != nil {
+		return "", fmt.Errorf("catalog config path %q: %w", catalogConfigPath, err)
+	}
+	return resolvedCatalog, nil
 }
 
 func validateCatalogDirNonEmpty(catalogDir string) error {
