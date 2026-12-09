@@ -32,6 +32,9 @@ import (
 	"go.podman.io/image/v5/types"
 )
 
+// imageSourceOpener opens a containers/image source for an already parsed reference.
+type imageSourceOpener func(ctx context.Context, ref types.ImageReference, sys *types.SystemContext) (types.ImageSource, error)
+
 // ExtractFBCImageFilesystem pulls imageRef with containers/image and unpacks
 // each layer, oldest first, into destDir.
 //
@@ -40,9 +43,6 @@ import (
 // the same registry. Layers are applied with umoci's rootless UnpackLayer so a
 // whiteout and a replacement file in the same layer both take effect
 // (.wh.configs followed by configs/new.yaml keeps configs/new.yaml).
-// imageSourceOpener opens a containers/image source for an already parsed reference.
-type imageSourceOpener func(ctx context.Context, ref types.ImageReference, sys *types.SystemContext) (types.ImageSource, error)
-
 func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, _ ...remote.Option) error {
 	return extractFBCImageFilesystem(ctx, imageRef, destDir, openDockerImageSource)
 }
