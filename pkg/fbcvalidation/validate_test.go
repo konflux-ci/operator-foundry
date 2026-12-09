@@ -127,6 +127,32 @@ func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
 	}
 }
 
+func TestValidate_EmptyImagesProcessedFileSkipsWrite(t *testing.T) {
+	extract := fakeExtractFromTar(t)
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:          testFBCRepository,
+		ImageDigest:       testDigestIndex,
+		Inspector:         inspector,
+		OPMBinDir:         binDir,
+		Stderr:            &stderr,
+		ExtractFilesystem: extract,
+	})
+	if err == nil || !errors.Is(err, ErrValidationChecksNotImplemented) {
+		t.Fatalf("err = %v, want ErrValidationChecksNotImplemented", err)
+	}
+	if !strings.Contains(stderr.String(), "validation setup complete") {
+		t.Fatalf("stderr = %q, want setup complete message", stderr.String())
+	}
+}
+
 func TestValidate_ImagesProcessedParentIsFile(t *testing.T) {
 	extract := fakeExtractFromTar(t)
 	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
