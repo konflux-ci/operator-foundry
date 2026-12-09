@@ -44,6 +44,11 @@ func PrimaryOCPVersionForOPM(versions []string) (string, error) {
 	if len(versions) == 0 {
 		return "", fmt.Errorf("no OCP versions provided")
 	}
+	for _, v := range versions {
+		if err := ocp.ValidateOCPVersion(v); err != nil {
+			return "", err
+		}
+	}
 	primary := versions[0]
 	for _, v := range versions[1:] {
 		gte, err := ocp.OCPVersionGTE(v, primary)
