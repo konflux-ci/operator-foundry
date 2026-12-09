@@ -152,9 +152,7 @@ operator-foundry fbc validate \
   --image-url <fbc-image-reference> \
   --image-digest <fbc-image-digest> \
   --output-dir <output-directory> \
-  --images-processed-file <path-for-images-processed-json> \
-  [--ignore-checks <check-name>] \
-  [--result-file <path-for-test-output-json>]
+  --images-processed-file <path-for-images-processed-json>
 ```
 
 | Flag | Required |
@@ -163,8 +161,6 @@ operator-foundry fbc validate \
 | `--image-digest` | Yes |
 | `--output-dir` | Yes |
 | `--images-processed-file` | Yes |
-| `--ignore-checks` | No (repeatable; unused until post-setup checks land) |
-| `--result-file` | No (reserved for later checks; default stdout when used) |
 
 | Scenario | Behavior |
 |---|---|
