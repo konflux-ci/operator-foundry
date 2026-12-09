@@ -23,6 +23,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -85,20 +86,20 @@ func TestWriteImagesProcessedFile_CreatesParentDir(t *testing.T) {
 	}
 }
 
-func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
+func TestValidate_WritesImagesProcessed(t *testing.T) {
 	extract := fakeExtractFromTar(t)
 	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
 	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
 	binDir := t.TempDir()
 	opmPath := filepath.Join(binDir, "opm-v4.17")
-	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	processedPath := filepath.Join(dir, "images-processed.json")
 	var stderr bytes.Buffer
 
-	err := Validate(t.Context(), ValidateOptions{
+	validationErr := Validate(t.Context(), ValidateOptions{
 		ImageURL:            testFBCRepository,
 		ImageDigest:         testDigestIndex,
 		OutputDir:           dir,
@@ -108,22 +109,23 @@ func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
 		Stderr:              &stderr,
 		ExtractFilesystem:   extract,
 	})
-	if err == nil || !errors.Is(err, ErrValidationChecksNotImplemented) {
-		t.Fatalf("err = %v, want ErrValidationChecksNotImplemented", err)
+	if validationErr == nil || !errors.Is(validationErr, ErrValidationChecksNotImplemented) {
+		t.Fatalf("err = %v, want ErrValidationChecksNotImplemented", validationErr)
 	}
 	if !strings.Contains(stderr.String(), "validation setup complete") {
 		t.Fatalf("stderr = %q, want setup complete message", stderr.String())
 	}
 	data, err := os.ReadFile(processedPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read IMAGES_PROCESSED: %v (Validate returned %v)", err, validationErr)
 	}
 	var got []string
 	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
+		t.Fatalf("decode IMAGES_PROCESSED: %v", err)
 	}
-	if len(got) == 0 || got[len(got)-1] != testDigestIndex {
-		t.Fatalf("processed digests = %v, want index digest included", got)
+	want := []string{testDigestAmd64, testDigestIndex}
+	if !slices.Equal(got, want) {
+		t.Fatalf("processed digests = %v, want %v", got, want)
 	}
 }
 
@@ -132,7 +134,7 @@ func TestValidate_EmptyImagesProcessedFileSkipsWrite(t *testing.T) {
 	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
 	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
 	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
@@ -158,7 +160,7 @@ func TestValidate_ImagesProcessedParentIsFile(t *testing.T) {
 	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
 	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
 	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -201,7 +203,7 @@ func TestValidate_NilStderrUsesDefault(t *testing.T) {
 	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
 	binDir := t.TempDir()
 	opmPath := filepath.Join(binDir, "opm-v4.17")
-	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()

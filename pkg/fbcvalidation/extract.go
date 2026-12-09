@@ -32,6 +32,9 @@ import (
 	"go.podman.io/image/v5/types"
 )
 
+// directoryMode is the mode for directories created during FBC validation.
+const directoryMode = 0o755
+
 // imageSourceOpener opens a containers/image source for an already parsed reference.
 type imageSourceOpener func(ctx context.Context, ref types.ImageReference, sys *types.SystemContext) (types.ImageSource, error)
 
@@ -56,7 +59,7 @@ func extractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, op
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := os.MkdirAll(destDir, directoryMode); err != nil {
 		return fmt.Errorf("create extract directory: %w", err)
 	}
 

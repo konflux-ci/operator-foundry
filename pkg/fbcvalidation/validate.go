@@ -110,7 +110,7 @@ func writeImagesProcessedFile(path string, digests []string) error {
 		digests = []string{}
 	}
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, directoryMode); err != nil {
 			return fmt.Errorf("create images-processed directory: %w", err)
 		}
 	}

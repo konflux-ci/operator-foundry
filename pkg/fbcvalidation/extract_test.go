@@ -56,7 +56,7 @@ func TestDockerImageReference(t *testing.T) {
 
 func TestExtractFBCImageFilesystem_UnpacksLayerFromSource(t *testing.T) {
 	layer := tarLayer(t,
-		tarEntry{name: "configs/", typeflag: tar.TypeDir, mode: 0o755},
+		tarEntry{name: "configs/", typeflag: tar.TypeDir, mode: directoryMode},
 		tarEntry{name: "configs/catalog.yaml", typeflag: tar.TypeReg, mode: 0o644, body: []byte("catalog\n")},
 	)
 	layerBytes, err := io.ReadAll(layer)
@@ -144,7 +144,7 @@ func TestExtractFBCImageFilesystem_DockerSourceRefused(t *testing.T) {
 // keep the new file. crane.Export walks newest-to-oldest and can drop it.
 func TestUnpackLayer_WhiteoutThenRewriteInSameLayer(t *testing.T) {
 	dest := t.TempDir()
-	base := tarLayer(t, tarEntry{name: "configs/", typeflag: tar.TypeDir, mode: 0o755}, tarEntry{
+	base := tarLayer(t, tarEntry{name: "configs/", typeflag: tar.TypeDir, mode: directoryMode}, tarEntry{
 		name: "configs/old.yaml", typeflag: tar.TypeReg, mode: 0o644, body: []byte("old\n"),
 	})
 	if err := umocilayer.UnpackLayer(dest, base, rootlessUnpackOptions()); err != nil {
@@ -174,7 +174,7 @@ func TestUnpackLayer_WhiteoutThenRewriteInSameLayer(t *testing.T) {
 
 func TestCatalogDirFromExtractRoot(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "configs"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "configs"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	got, err := catalogDirFromExtractRoot(root, "/configs")

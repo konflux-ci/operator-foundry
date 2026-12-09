@@ -27,7 +27,7 @@ import (
 func TestBundledOPMPathForVersion(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "opm-v4.17")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatalf("write test opm binary: %v", err)
 	}
 
@@ -50,7 +50,7 @@ func TestBundledOPMPathForVersion(t *testing.T) {
 
 	t.Run("directory", func(t *testing.T) {
 		opmDir := filepath.Join(dir, "opm-v4.18")
-		if err := os.Mkdir(opmDir, 0o755); err != nil {
+		if err := os.Mkdir(opmDir, directoryMode); err != nil {
 			t.Fatal(err)
 		}
 		_, err := BundledOPMPathForVersion("4.18", dir)
@@ -87,13 +87,13 @@ func TestBundledOPMPathForVersion(t *testing.T) {
 	t.Run("stat error", func(t *testing.T) {
 		lockedDir := t.TempDir()
 		lockedBinary := filepath.Join(lockedDir, "opm-v4.20")
-		if err := os.WriteFile(lockedBinary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(lockedBinary, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(lockedDir, 0); err != nil {
 			t.Skipf("chmod lockedDir: %v", err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o755) })
+		t.Cleanup(func() { _ = os.Chmod(lockedDir, directoryMode) })
 		_, err := BundledOPMPathForVersion("4.20", lockedDir)
 		if err == nil {
 			t.Fatal("expected stat error for inaccessible bin dir")

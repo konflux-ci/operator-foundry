@@ -29,6 +29,8 @@ import (
 	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
 )
 
+const testExecutableMode = 0o755
+
 func countExtractTempDirs() int {
 	matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "fbc-validate-extract-*"))
 	return len(matches)
@@ -70,7 +72,7 @@ func fakeExtractFromTar(t *testing.T) ImageFilesystemExtractor {
 	t.Helper()
 	return func(_ context.Context, _, destDir string, _ ...remote.Option) error {
 		catalogDir := filepath.Join(destDir, "configs")
-		if err := os.MkdirAll(catalogDir, 0o755); err != nil {
+		if err := os.MkdirAll(catalogDir, directoryMode); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(catalogDir, "catalog.yaml"), []byte("foo\n"), 0o644)
@@ -137,7 +139,7 @@ func TestPrepareValidationEnv_EmptyCatalogDirectory(t *testing.T) {
 		ImageURL:    testFBCRepository,
 		ImageDigest: testDigestIndex,
 		ExtractFilesystem: func(_ context.Context, _, destDir string, _ ...remote.Option) error {
-			return os.MkdirAll(filepath.Join(destDir, "configs"), 0o755)
+			return os.MkdirAll(filepath.Join(destDir, "configs"), directoryMode)
 		},
 	})
 	if result != nil {
@@ -316,7 +318,7 @@ func TestPrepareValidationEnv_HappyPath(t *testing.T) {
 	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
 	binDir := t.TempDir()
 	opmPath := filepath.Join(binDir, "opm-v4.17")
-	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
 		t.Fatal(err)
 	}
 
