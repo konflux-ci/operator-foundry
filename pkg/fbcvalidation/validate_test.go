@@ -18,6 +18,7 @@ package fbcvalidation
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -123,6 +124,48 @@ func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
 	}
 	if len(got) == 0 || got[len(got)-1] != testDigestIndex {
 		t.Fatalf("processed digests = %v, want index digest included", got)
+	}
+}
+
+func TestValidate_ImagesProcessedParentIsFile(t *testing.T) {
+	extract := fakeExtractFromTar(t)
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "opm-v4.17"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:            testFBCRepository,
+		ImageDigest:         testDigestIndex,
+		ImagesProcessedFile: filepath.Join(parent, "images-processed.json"),
+		Inspector:           inspector,
+		OPMBinDir:           binDir,
+		Stderr:              &stderr,
+		ExtractFilesystem:   extract,
+	})
+	if err == nil || !strings.Contains(err.Error(), "write images-processed result") {
+		t.Fatalf("err = %v, want write images-processed result", err)
+	}
+}
+
+func TestValidate_NilInspectorStopsBeforeRegistry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var stderr bytes.Buffer
+	err := Validate(ctx, ValidateOptions{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+		Stderr:      &stderr,
+	})
+	if err == nil || !strings.Contains(err.Error(), "prepare image setup") {
+		t.Fatalf("err = %v, want prepare image setup", err)
 	}
 }
 

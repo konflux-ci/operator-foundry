@@ -152,6 +152,28 @@ func TestPrepareValidationEnv_EmptyCatalogDirectory(t *testing.T) {
 	}
 }
 
+func TestPrepareValidationEnv_NilExtractorUsesDockerSource(t *testing.T) {
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	before := countExtractTempDirs()
+	result, err := PrepareValidationEnv(ctx, inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "extract FBC image") {
+		t.Fatalf("err = %v, want extract FBC image", err)
+	}
+	after := countExtractTempDirs()
+	if after != before {
+		t.Fatalf("temp extract dirs before=%d after=%d, want unchanged (cleanup)", before, after)
+	}
+}
+
 func TestValidationSetupResult_NilCleanup(t *testing.T) {
 	if err := (*ValidationSetupResult)(nil).Cleanup(); err != nil {
 		t.Fatal(err)

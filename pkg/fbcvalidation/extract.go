@@ -40,7 +40,18 @@ import (
 // the same registry. Layers are applied with umoci's rootless UnpackLayer so a
 // whiteout and a replacement file in the same layer both take effect
 // (.wh.configs followed by configs/new.yaml keeps configs/new.yaml).
+// imageSourceOpener opens a containers/image source for an already parsed reference.
+type imageSourceOpener func(ctx context.Context, ref types.ImageReference, sys *types.SystemContext) (types.ImageSource, error)
+
 func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, _ ...remote.Option) error {
+	return extractFBCImageFilesystem(ctx, imageRef, destDir, openDockerImageSource)
+}
+
+func openDockerImageSource(ctx context.Context, ref types.ImageReference, sys *types.SystemContext) (types.ImageSource, error) {
+	return ref.NewImageSource(ctx, sys)
+}
+
+func extractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, open imageSourceOpener) error {
 	parsed, err := dockerImageReference(imageRef)
 	if err != nil {
 		return err
@@ -52,7 +63,7 @@ func ExtractFBCImageFilesystem(ctx context.Context, imageRef, destDir string, _ 
 	// Empty context uses containers/image defaults (docker config and
 	// containers auth), including multiple logins for one registry host.
 	sys := &types.SystemContext{}
-	src, err := parsed.NewImageSource(ctx, sys)
+	src, err := open(ctx, parsed, sys)
 	if err != nil {
 		return fmt.Errorf("open image source %q: %w", imageRef, err)
 	}
