@@ -21,16 +21,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/konflux-ci/operator-foundry/pkg/ocp"
 )
 
 const defaultBundledOPMBinDir = "/usr/local/bin"
 
 // BundledOPMPathForVersion resolves the versioned opm path installed in the operator-foundry image.
 func BundledOPMPathForVersion(ocpVersion string, binDir string) (string, error) {
-	ocpVersion = strings.TrimPrefix(strings.TrimSpace(ocpVersion), "v")
-	if ocpVersion == "" {
-		return "", fmt.Errorf("OCP version is empty")
+	ocpVersion = strings.TrimSpace(ocpVersion)
+	if err := ocp.ValidateOCPVersion(ocpVersion); err != nil {
+		return "", err
 	}
+	ocpVersion = strings.TrimPrefix(ocpVersion, "v")
 	if binDir == "" {
 		binDir = defaultBundledOPMBinDir
 	}

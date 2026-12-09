@@ -56,4 +56,9 @@ func TestPrimaryOCPVersionForOPM(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for empty version list")
 	}
+
+	_, err = PrimaryOCPVersionForOPM([]string{"4.17", "not-a-version"})
+	if err == nil {
+		t.Fatal("expected error for unparseable version")
+	}
 }

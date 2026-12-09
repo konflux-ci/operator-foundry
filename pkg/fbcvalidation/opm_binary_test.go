@@ -72,8 +72,15 @@ func TestBundledOPMPathForVersion(t *testing.T) {
 
 	t.Run("empty version", func(t *testing.T) {
 		_, err := BundledOPMPathForVersion("", dir)
-		if err == nil || !strings.Contains(err.Error(), "OCP version is empty") {
+		if err == nil || !strings.Contains(err.Error(), "OCP version cannot be empty") {
 			t.Fatalf("expected empty OCP version error, got %v", err)
+		}
+	})
+
+	t.Run("invalid version", func(t *testing.T) {
+		_, err := BundledOPMPathForVersion("../../etc/passwd", dir)
+		if err == nil || !strings.Contains(err.Error(), "invalid OCP version") {
+			t.Fatalf("expected invalid OCP version error, got %v", err)
 		}
 	})
 
@@ -100,11 +107,11 @@ func TestBundledOPMPathForVersion(t *testing.T) {
 	})
 
 	t.Run("default bin dir", func(t *testing.T) {
-		_, err := BundledOPMPathForVersion("99.99", "")
+		_, err := BundledOPMPathForVersion("4.99", "")
 		if !errors.Is(err, ErrBundledOPMNotFound) {
 			t.Fatalf("expected ErrBundledOPMNotFound for default bin dir, got %v", err)
 		}
-		if !strings.Contains(err.Error(), filepath.Join(defaultBundledOPMBinDir, "opm-v99.99")) {
+		if !strings.Contains(err.Error(), filepath.Join(defaultBundledOPMBinDir, "opm-v4.99")) {
 			t.Fatalf("err = %q, want default bundled opm path", err)
 		}
 	})
