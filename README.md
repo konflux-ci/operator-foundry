@@ -147,8 +147,8 @@ for each package. Use this when all `COPY` instructions targeting `/configs` use
 Resolves and inspects a file-based catalog (FBC) image, enforces the base-image
 allowlist, extracts the image filesystem, and selects a bundled `opm` binary for
 the OCP version. `IMAGES_PROCESSED` stays with the existing inspect step.
-Validation checks that run after setup in the Tekton `validate-fbc` task are not
-implemented yet in Go.
+The command renders the extracted catalog to `catalog.json` in `--output-dir`. The
+remaining checks in the Tekton `validate-fbc` task are still pending.
 
 ```bash
 operator-foundry fbc validate \
@@ -166,7 +166,13 @@ operator-foundry fbc validate \
 | Scenario | Behavior |
 |---|---|
 | Setup succeeds | Prints setup summary on stderr |
-| Post-setup validation checks | Reported as not implemented; command exits with an error |
+| Successful render | Publishes OPM output as `catalog.json` in `--output-dir`, including when stdout is empty |
+| OPM render fails or is canceled | Returns an error and leaves no `catalog.json` |
+| Symlink in the catalog resolves to a regular file inside the extracted image | Passes the file to OPM through the symlink |
+| Symlink in the catalog is broken, resolves outside the extracted image, or targets a directory or special file | Returns an error before running OPM |
+| Extracted catalog contains a special file | Returns an error before running OPM |
+| Output path contains `..` | Returns an error before image setup |
+| Remaining validation checks | Reported as not implemented; command exits with an error |
 | Setup failure before extract (allowlist, labels, OCP/catalog path) | Exits with error; no extract temp directory is created |
 | Setup failure after extract (extract, catalog dir, opm) | Exits with error; temporary extract directory is removed |
 

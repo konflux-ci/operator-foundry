@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	testFileMode      = 0600
-	testDirectoryMode = 0755
+	testFileMode      = 0o600
+	testDirectoryMode = 0o755
 )
 
 // writeTestFile writes contents to path with mode after creating parent directories.

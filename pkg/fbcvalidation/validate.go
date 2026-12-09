@@ -18,13 +18,18 @@ package fbcvalidation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/konflux-ci/operator-foundry/pkg/catalog"
 	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
 )
+
+const renderedCatalogFilename = "catalog.json"
 
 // ValidateOptions contains inputs for operator-foundry fbc validate.
 type ValidateOptions struct {
@@ -38,11 +43,16 @@ type ValidateOptions struct {
 	ExtractFilesystem ImageFilesystemExtractor
 }
 
-// Validate runs image setup, then reports pending validation checks in extract-and-validate order.
+// Validate prepares the image, renders its catalog, and reports pending validation checks.
 func Validate(ctx context.Context, opts ValidateOptions) error {
 	if strings.TrimSpace(opts.OutputDir) == "" {
 		return fmt.Errorf("output directory is empty")
 	}
+	if hasParentComponent(opts.OutputDir) {
+		return fmt.Errorf("--output-dir must not contain a parent directory component")
+	}
+	outputPath := filepath.Join(opts.OutputDir, renderedCatalogFilename)
+
 	stderr := opts.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
@@ -73,7 +83,12 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	reportNotImplemented(stderr, "check-package-directories-present")
 	reportNotImplemented(stderr, "check-package-directories-non-empty")
 	reportNotImplemented(stderr, "validate-catalog")
-	reportNotImplemented(stderr, "render-catalog")
+	if err := removePreviousCatalog(outputPath); err != nil {
+		return err
+	}
+	if err := catalog.RenderLocalCatalog(ctx, setup.extractRoot, setup.CatalogDir, setup.OPMBinary, outputPath); err != nil {
+		return fmt.Errorf("render extracted catalog: %w", err)
+	}
 	reportNotImplemented(stderr, "check-package-entries")
 	reportNotImplemented(stderr, "check-forbidden-bundle-metadata")
 	reportNotImplemented(stderr, "check-required-bundle-metadata")
@@ -81,11 +96,37 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	reportNotImplemented(stderr, "check-bundle-image-registries")
 	reportNotImplemented(stderr, "discover-related-images")
 
-	// Reserved for post-setup checks (catalog.json, TEST_OUTPUT). Unused during setup.
-	_ = opts.OutputDir
+	// Reserved for the TEST_OUTPUT result.
 	_ = opts.ResultFile
 
 	return ErrValidationChecksNotImplemented
+}
+
+// Delete the old catalog.json so a failed render leaves no catalog file.
+func removePreviousCatalog(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect previous rendered catalog: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("rendered catalog path %q is a directory", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove previous rendered catalog: %w", err)
+	}
+	return nil
+}
+
+func hasParentComponent(path string) bool {
+	for component := range strings.SplitSeq(filepath.ToSlash(path), "/") {
+		if component == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func reportNotImplemented(stderr io.Writer, name string) {
