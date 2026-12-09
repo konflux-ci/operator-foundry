@@ -19,6 +19,7 @@ package fbcvalidation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,8 +28,11 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/konflux-ci/operator-foundry/pkg/catalog"
 	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
 )
+
+const renderedCatalogFilename = "catalog.json"
 
 // ValidateOptions contains inputs for operator-foundry fbc validate.
 type ValidateOptions struct {
@@ -47,11 +51,24 @@ type ValidateOptions struct {
 	ExtractFilesystem   ImageFilesystemExtractor
 }
 
-// Validate runs image setup, then reports pending validation checks in extract-and-validate order.
+// Validate prepares the image, renders its catalog, and reports pending validation checks.
 func Validate(ctx context.Context, opts ValidateOptions) error {
 	if strings.TrimSpace(opts.OutputDir) == "" {
 		return fmt.Errorf("output directory is empty")
 	}
+	if hasParentComponent(opts.OutputDir) {
+		return fmt.Errorf("--output-dir must not contain a parent directory component")
+	}
+	if hasParentComponent(opts.ImagesProcessedFile) {
+		return fmt.Errorf("--images-processed-file must not contain a parent directory component")
+	}
+	outputPath := filepath.Join(opts.OutputDir, renderedCatalogFilename)
+	if opts.ImagesProcessedFile != "" {
+		if err := validateOutputPaths(outputPath, opts.ImagesProcessedFile); err != nil {
+			return err
+		}
+	}
+
 	stderr := opts.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
@@ -94,7 +111,12 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	reportNotImplemented(stderr, "check-package-directories-present")
 	reportNotImplemented(stderr, "check-package-directories-non-empty")
 	reportNotImplemented(stderr, "validate-catalog")
-	reportNotImplemented(stderr, "render-catalog")
+	if err := removePreviousCatalog(outputPath); err != nil {
+		return err
+	}
+	if err := catalog.RenderLocalCatalog(ctx, setup.CatalogDir, setup.OPMBinary, outputPath); err != nil {
+		return fmt.Errorf("render extracted catalog: %w", err)
+	}
 	reportNotImplemented(stderr, "check-package-entries")
 	reportNotImplemented(stderr, "check-forbidden-bundle-metadata")
 	reportNotImplemented(stderr, "check-required-bundle-metadata")
@@ -102,11 +124,60 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	reportNotImplemented(stderr, "check-bundle-image-registries")
 	reportNotImplemented(stderr, "discover-related-images")
 
-	// Reserved for post-setup checks (catalog.json, TEST_OUTPUT). Unused during setup.
-	_ = opts.OutputDir
+	// Reserved for the TEST_OUTPUT result.
 	_ = opts.ResultFile
 
 	return ErrValidationChecksNotImplemented
+}
+
+// Delete the old catalog.json so a failed render leaves no catalog file.
+func removePreviousCatalog(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect previous rendered catalog: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("rendered catalog path %q is a directory", path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove previous rendered catalog: %w", err)
+	}
+	return nil
+}
+
+func hasParentComponent(path string) bool {
+	for component := range strings.SplitSeq(filepath.ToSlash(path), "/") {
+		if component == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// Reject matching or nested output paths before writing either result.
+func validateOutputPaths(catalogPath, processedPath string) error {
+	catalog, err := filepath.Abs(catalogPath)
+	if err != nil {
+		return fmt.Errorf("resolve --output-dir: %w", err)
+	}
+	processed, err := filepath.Abs(processedPath)
+	if err != nil {
+		return fmt.Errorf("resolve --images-processed-file: %w", err)
+	}
+
+	if catalog == processed {
+		return fmt.Errorf("--images-processed-file and --output-dir both use %q", catalog)
+	}
+	separator := string(filepath.Separator)
+	if strings.HasPrefix(catalog, strings.TrimSuffix(processed, separator)+separator) ||
+		strings.HasPrefix(processed, strings.TrimSuffix(catalog, separator)+separator) {
+		return fmt.Errorf("catalog output %q and --images-processed-file %q cannot contain the other", catalog, processed)
+	}
+
+	return nil
 }
 
 func writeImagesProcessedFile(path string, digests []string) error {
