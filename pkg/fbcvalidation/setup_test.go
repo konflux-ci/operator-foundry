@@ -77,6 +77,87 @@ func fakeExtractFromTar(t *testing.T) ImageFilesystemExtractor {
 	}
 }
 
+func TestPrepareValidationEnv_ImageSetupError(t *testing.T) {
+	inspector := &mockInspector{
+		t: t,
+		GetManifestsFn: func(context.Context, string) (map[string]string, error) {
+			return nil, errors.New("manifest lookup failed")
+		},
+	}
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "prepare image setup") {
+		t.Fatalf("err = %v, want prepare image setup", err)
+	}
+}
+
+func TestPrepareValidationEnv_InspectError(t *testing.T) {
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	inspector.InspectFn = func(context.Context, string) (*imagepkg.InspectResult, error) {
+		return nil, errors.New("inspect failed")
+	}
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "inspect source image") {
+		t.Fatalf("err = %v, want inspect source image", err)
+	}
+}
+
+func TestPrepareValidationEnv_InvalidBaseTagOCPVersion(t *testing.T) {
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:not-a-version"
+	inspector := inspectorForValidationSetup(t, baseRef, map[string]string{})
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "resolve OCP version") {
+		t.Fatalf("err = %v, want resolve OCP version", err)
+	}
+}
+
+func TestPrepareValidationEnv_EmptyCatalogDirectory(t *testing.T) {
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	before := countExtractTempDirs()
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+		ExtractFilesystem: func(_ context.Context, _, destDir string, _ ...remote.Option) error {
+			return os.MkdirAll(filepath.Join(destDir, "configs"), 0o755)
+		},
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "validate catalog directory") {
+		t.Fatalf("err = %v, want validate catalog directory", err)
+	}
+	after := countExtractTempDirs()
+	if after != before {
+		t.Fatalf("temp extract dirs before=%d after=%d, want unchanged (cleanup)", before, after)
+	}
+}
+
+func TestValidationSetupResult_NilCleanup(t *testing.T) {
+	if err := (*ValidationSetupResult)(nil).Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrepareValidationEnv_RejectsDisallowedBase(t *testing.T) {
 	inspector := inspectorForValidationSetup(t, "registry.example.com/disallowed:v4.17", testCatalogLabels())
 	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{

@@ -61,6 +61,18 @@ func TestWriteImagesProcessedFile_NilDigests(t *testing.T) {
 	}
 }
 
+func TestWriteImagesProcessedFile_ParentIsFile(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := writeImagesProcessedFile(filepath.Join(parent, "processed.json"), []string{"sha256:abc"})
+	if err == nil || !strings.Contains(err.Error(), "create images-processed directory") {
+		t.Fatalf("err = %v, want create images-processed directory", err)
+	}
+}
+
 func TestWriteImagesProcessedFile_CreatesParentDir(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "processed.json")
@@ -111,5 +123,34 @@ func TestValidate_WritesImagesProcessedBeforeNotImplemented(t *testing.T) {
 	}
 	if len(got) == 0 || got[len(got)-1] != testDigestIndex {
 		t.Fatalf("processed digests = %v, want index digest included", got)
+	}
+}
+
+func TestValidate_NilStderrUsesDefault(t *testing.T) {
+	extract := fakeExtractFromTar(t)
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.17"
+	inspector := inspectorForValidationSetup(t, baseRef, testCatalogLabels())
+	binDir := t.TempDir()
+	opmPath := filepath.Join(binDir, "opm-v4.17")
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	processedPath := filepath.Join(dir, "images-processed.json")
+
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:            testFBCRepository,
+		ImageDigest:         testDigestIndex,
+		OutputDir:           dir,
+		ImagesProcessedFile: processedPath,
+		Inspector:           inspector,
+		OPMBinDir:           binDir,
+		ExtractFilesystem:   extract,
+	})
+	if err == nil || !errors.Is(err, ErrValidationChecksNotImplemented) {
+		t.Fatalf("err = %v, want ErrValidationChecksNotImplemented", err)
+	}
+	if _, statErr := os.Stat(processedPath); statErr != nil {
+		t.Fatal(statErr)
 	}
 }

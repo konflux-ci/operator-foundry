@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	umocilayer "github.com/opencontainers/umoci/oci/layer"
@@ -29,6 +30,21 @@ import (
 func TestExtractFBCImageFilesystem_EmptyRef(t *testing.T) {
 	if err := ExtractFBCImageFilesystem(t.Context(), "  ", t.TempDir()); err == nil {
 		t.Fatal("expected error for empty image reference")
+	}
+}
+
+func TestDockerImageReference(t *testing.T) {
+	got, err := dockerImageReference("registry.example/foo:tag")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got == nil {
+		t.Fatal("expected a parsed image reference")
+	}
+
+	_, err = dockerImageReference("not a reference")
+	if err == nil || !strings.Contains(err.Error(), "parse image reference") {
+		t.Fatalf("err = %v, want parse image reference error", err)
 	}
 }
 
@@ -85,6 +101,11 @@ func TestCatalogDirFromExtractRoot(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for path escape")
 	}
+
+	_, err = catalogDirFromExtractRoot(root, "/missing")
+	if err == nil || !strings.Contains(err.Error(), "resolve catalog directory") {
+		t.Fatalf("err = %v, want missing catalog directory", err)
+	}
 }
 
 func TestValidateCatalogDirNonEmpty(t *testing.T) {
@@ -97,6 +118,11 @@ func TestValidateCatalogDirNonEmpty(t *testing.T) {
 	}
 	if err := validateCatalogDirNonEmpty(dir); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+
+	filePath := filepath.Join(dir, "catalog.yaml")
+	if err := validateCatalogDirNonEmpty(filePath); err == nil || !strings.Contains(err.Error(), "read catalog directory") {
+		t.Fatalf("err = %v, want read catalog directory", err)
 	}
 }
 
