@@ -10,8 +10,8 @@ coverage:
         informational: true
     patch:
       default:
-        target: 90%
-        informational: true
+        target: 95%
+        informational: false
 
 ignore:
   - "cmd/**/main.go"
