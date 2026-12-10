@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,9 @@ import (
 
 const (
 	// cacheDirectoryMode grants the owner full access and others read/traverse access, subject to umask.
-	cacheDirectoryMode = 0755
+	cacheDirectoryMode = 0o755
+	// localCatalogFileMode lets subsequent pipeline steps read the rendered catalog.
+	localCatalogFileMode = 0o644
 	// opmWaitDelay bounds process/pipe cleanup after cancellation or process exit, not render duration.
 	opmWaitDelay = time.Second
 	// opmStderrLimit bounds stderr retained from the external OPM process for diagnostics.
@@ -79,6 +82,50 @@ func RenderOPM(ctx context.Context, target, opmPath, cacheDir string, cfg Config
 		return "", ErrEmptyOPMPath
 	}
 	return renderOPM(ctx, target, cacheDir, cfg, execOPMRunner{opmPath: opmPath})
+}
+
+// RenderLocalCatalog runs OPM once against a clean, absolute directory path.
+// The directory must contain no symlinks and stay unchanged during rendering.
+// On success, it atomically publishes stdout to outputPath with permissions 0644,
+// including empty output.
+func RenderLocalCatalog(ctx context.Context, catalogDir, opmPath, outputPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateLocalCatalogDir(ctx, catalogDir); err != nil {
+		return fmt.Errorf("validate local catalog directory: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(outputPath), cacheDirectoryMode); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
+	}
+	runner := execOPMRunner{opmPath: opmPath}
+	return publishRenderedCatalog(ctx, outputPath, func(output *os.File) error {
+		if _, err := runner.Render(ctx, catalogDir, output); err != nil {
+			return fmt.Errorf("failed to render catalog: %w", err)
+		}
+		if err := output.Chmod(localCatalogFileMode); err != nil {
+			return fmt.Errorf("failed to set rendered catalog permissions: %w", err)
+		}
+		return nil
+	})
+}
+
+func validateLocalCatalogDir(ctx context.Context, catalogDir string) error {
+	if !filepath.IsAbs(catalogDir) || filepath.Clean(catalogDir) != catalogDir {
+		return fmt.Errorf("%q must be a clean, absolute directory path", catalogDir)
+	}
+	return filepath.WalkDir(catalogDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == catalogDir && !entry.IsDir() {
+			return fmt.Errorf("%q is not a directory", path)
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symbolic link %q is not allowed", path)
+		}
+		return ctx.Err()
+	})
 }
 
 // opmRunner provides OPM operations used by renderOPM.
@@ -151,9 +198,7 @@ func renderOPM(ctx context.Context, target, cacheDir string, cfg Config, runner 
 	if err != nil {
 		return "", fmt.Errorf("failed to build cache path for %q: %w", target, err)
 	}
-	outputDir := filepath.Dir(finalPath)
-
-	if err := os.MkdirAll(outputDir, cacheDirectoryMode); err != nil {
+	if err := os.MkdirAll(filepath.Dir(finalPath), cacheDirectoryMode); err != nil {
 		return "", fmt.Errorf("failed to create output directory: %w", err)
 	}
 
@@ -169,10 +214,37 @@ func renderOPM(ctx context.Context, target, cacheDir string, cfg Config, runner 
 		return "", fmt.Errorf("failed to inspect cached result: %w", err)
 	}
 
-	// Keep unfinished output separate from the cache's published result.
+	if err := publishRenderedCatalog(ctx, finalPath, func(output *os.File) error {
+		if err := retry.Do(ctx, cfg.RetryCount, cfg.RetryInterval, func(ctx context.Context) (bool, error) {
+			return runOPM(ctx, target, runner, output)
+		}); err != nil {
+			return fmt.Errorf("failed to render catalog: %w", err)
+		}
+		rendered, err := output.Stat()
+		if err != nil {
+			return fmt.Errorf("failed to inspect rendered output: %w", err)
+		}
+		if rendered.Size() == 0 {
+			return fmt.Errorf("failed to render catalog: %w", ErrEmptyOPMOutput)
+		}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	return finalPath, nil
+}
+
+// publishRenderedCatalog prepares a temporary file and atomically publishes it to finalPath.
+// The parent directory must already exist. prepare leaves the file open.
+func publishRenderedCatalog(ctx context.Context, finalPath string, prepare func(*os.File) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	outputDir := filepath.Dir(finalPath)
+	// Keep unfinished output separate from the published result.
 	output, err := os.CreateTemp(outputDir, ".catalog-*")
 	if err != nil {
-		return "", fmt.Errorf("failed to create temporary output: %w", err)
+		return fmt.Errorf("failed to create temporary output: %w", err)
 	}
 	outputClosed := false
 	defer func() {
@@ -182,29 +254,22 @@ func renderOPM(ctx context.Context, target, cacheDir string, cfg Config, runner 
 		_ = os.Remove(output.Name())
 	}()
 
-	if err := retry.Do(ctx, cfg.RetryCount, cfg.RetryInterval, func(ctx context.Context) (shouldRetry bool, err error) {
-		return runOPM(ctx, target, runner, output)
-	}); err != nil {
-		return "", fmt.Errorf("failed to render catalog: %w", err)
+	if err := prepare(output); err != nil {
+		return err
 	}
 	if err := output.Close(); err != nil {
-		return "", fmt.Errorf("failed to close output: %w", err)
+		return fmt.Errorf("failed to close output: %w", err)
 	}
 	outputClosed = true
-	if rendered, err := os.Stat(output.Name()); err != nil {
-		return "", fmt.Errorf("failed to inspect rendered output: %w", err)
-	} else if rendered.Size() == 0 {
-		return "", fmt.Errorf("failed to render catalog: %w", ErrEmptyOPMOutput)
-	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	// The temporary file is in the same directory, so rename publishes the
-	// completed image render atomically on the pipeline's filesystem.
+	// completed render atomically on the pipeline's filesystem.
 	if err := os.Rename(output.Name(), finalPath); err != nil {
-		return "", fmt.Errorf("failed to publish cached result: %w", err)
+		return fmt.Errorf("failed to publish rendered catalog: %w", err)
 	}
-	return finalPath, nil
+	return nil
 }
 
 // validateRetryConfig checks retry settings and identifies the invalid Config field.
