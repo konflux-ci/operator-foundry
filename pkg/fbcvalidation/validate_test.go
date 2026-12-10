@@ -142,6 +142,7 @@ func TestValidate_EmptyImagesProcessedFileSkipsWrite(t *testing.T) {
 	err := Validate(t.Context(), ValidateOptions{
 		ImageURL:          testFBCRepository,
 		ImageDigest:       testDigestIndex,
+		OutputDir:         t.TempDir(),
 		Inspector:         inspector,
 		OPMBinDir:         binDir,
 		Stderr:            &stderr,
@@ -172,6 +173,7 @@ func TestValidate_ImagesProcessedParentIsFile(t *testing.T) {
 	err := Validate(t.Context(), ValidateOptions{
 		ImageURL:            testFBCRepository,
 		ImageDigest:         testDigestIndex,
+		OutputDir:           dir,
 		ImagesProcessedFile: filepath.Join(parent, "images-processed.json"),
 		Inspector:           inspector,
 		OPMBinDir:           binDir,
@@ -183,6 +185,19 @@ func TestValidate_ImagesProcessedParentIsFile(t *testing.T) {
 	}
 }
 
+func TestValidate_RejectsEmptyOutputDir(t *testing.T) {
+	inspector := &mockInspector{t: t}
+	err := Validate(t.Context(), ValidateOptions{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+		OutputDir:   "  ",
+		Inspector:   inspector,
+	})
+	if err == nil || !strings.Contains(err.Error(), "output directory is empty") {
+		t.Fatalf("err = %v, want empty output directory", err)
+	}
+}
+
 func TestValidate_NilInspectorStopsBeforeRegistry(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -190,6 +205,7 @@ func TestValidate_NilInspectorStopsBeforeRegistry(t *testing.T) {
 	err := Validate(ctx, ValidateOptions{
 		ImageURL:    testFBCRepository,
 		ImageDigest: testDigestIndex,
+		OutputDir:   t.TempDir(),
 		Stderr:      &stderr,
 	})
 	if err == nil || !strings.Contains(err.Error(), "prepare image setup") {

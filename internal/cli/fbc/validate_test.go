@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +42,24 @@ func TestValidateCmd_RunsWithCanceledContext(t *testing.T) {
 	})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("expected validate to fail before reaching a registry")
+	}
+}
+
+func TestValidateCmd_RejectsEmptyOutputDir(t *testing.T) {
+	cmd := NewFBCCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	dir := t.TempDir()
+	cmd.SetArgs([]string{
+		"validate",
+		"--image-url", "registry.example.com/ns/fbc",
+		"--image-digest", "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+		"--output-dir", "",
+		"--images-processed-file", filepath.Join(dir, "images-processed.json"),
+	})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "output directory is empty") {
+		t.Fatalf("err = %v, want empty output directory", err)
 	}
 }

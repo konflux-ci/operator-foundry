@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -48,6 +49,9 @@ type ValidateOptions struct {
 
 // Validate runs image setup, then reports pending validation checks in extract-and-validate order.
 func Validate(ctx context.Context, opts ValidateOptions) error {
+	if strings.TrimSpace(opts.OutputDir) == "" {
+		return fmt.Errorf("output directory is empty")
+	}
 	stderr := opts.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
