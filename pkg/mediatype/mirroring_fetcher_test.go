@@ -23,7 +23,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/konflux-ci/operator-foundry/pkg/image"
 )
@@ -33,7 +32,7 @@ type stubFetcher struct {
 	failRefs map[string]bool
 }
 
-func (s *stubFetcher) FetchManifest(_ context.Context, imageRef string) (*remote.Descriptor, error) {
+func (s *stubFetcher) FetchManifest(_ context.Context, imageRef string) (*ManifestResult, error) {
 	s.calls = append(s.calls, imageRef)
 	if s.failRefs[imageRef] {
 		return nil, fmt.Errorf("fetch failed for %s", imageRef)
@@ -177,7 +176,7 @@ type cancelOnCallFetcher struct {
 	calls  []string
 }
 
-func (s *cancelOnCallFetcher) FetchManifest(_ context.Context, imageRef string) (*remote.Descriptor, error) {
+func (s *cancelOnCallFetcher) FetchManifest(_ context.Context, imageRef string) (*ManifestResult, error) {
 	s.calls = append(s.calls, imageRef)
 	if len(s.calls) == 1 {
 		s.cancel()

@@ -21,7 +21,6 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/konflux-ci/operator-foundry/pkg/image"
 )
 
@@ -37,7 +36,7 @@ type MirroringFetcher struct {
 // mirrors via image.ResolveMirrors and tries each in order. The first
 // successful fetch wins. If there are no mirrors or all attempts fail, the
 // last error is returned (original error when no mirrors were attempted).
-func (f *MirroringFetcher) FetchManifest(ctx context.Context, imageRef string) (*remote.Descriptor, error) {
+func (f *MirroringFetcher) FetchManifest(ctx context.Context, imageRef string) (*ManifestResult, error) {
 	if f.Inner == nil {
 		return nil, errors.New("mirroring fetcher has no inner ManifestFetcher")
 	}

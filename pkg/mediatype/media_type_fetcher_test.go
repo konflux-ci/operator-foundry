@@ -22,12 +22,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/docker/distribution/registry/api/errcode"
+	"go.podman.io/image/v5/docker"
+	"go.podman.io/image/v5/types"
 )
 
 // ── Existing tests ─────────────────────────────────────────────────────────────
@@ -74,38 +78,65 @@ func TestIsTransientError(t *testing.T) {
 		expected bool
 	}{
 		{
-			name:     "429 Too Many Requests",
-			err:      &transport.Error{StatusCode: http.StatusTooManyRequests},
+			name:     "429 ErrTooManyRequests",
+			err:      docker.ErrTooManyRequests,
+			expected: true,
+		},
+		{
+			name:     "429 UnexpectedHTTPStatusError",
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusTooManyRequests},
 			expected: true,
 		},
 		{
 			name:     "503 Service Unavailable",
-			err:      &transport.Error{StatusCode: http.StatusServiceUnavailable},
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusServiceUnavailable},
 			expected: true,
 		},
 		{
 			name:     "502 Bad Gateway",
-			err:      &transport.Error{StatusCode: http.StatusBadGateway},
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusBadGateway},
 			expected: true,
 		},
 		{
 			name:     "504 Gateway Timeout",
-			err:      &transport.Error{StatusCode: http.StatusGatewayTimeout},
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusGatewayTimeout},
 			expected: true,
 		},
 		{
 			name:     "404 Not Found",
-			err:      &transport.Error{StatusCode: http.StatusNotFound},
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusNotFound},
 			expected: false,
 		},
 		{
-			name:     "401 Unauthorized",
-			err:      &transport.Error{StatusCode: http.StatusUnauthorized},
-			expected: false,
+			name:     "401 UnexpectedHTTPStatusError",
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusUnauthorized},
+			expected: true,
+		},
+		{
+			name:     "401 ErrUnauthorizedForCredentials",
+			err:      docker.ErrUnauthorizedForCredentials{Err: fmt.Errorf("token rejected")},
+			expected: true,
+		},
+		{
+			name: "wrapped 401 ErrUnauthorizedForCredentials",
+			err: fmt.Errorf("fetch failed: %w", docker.ErrUnauthorizedForCredentials{
+				Err: fmt.Errorf("token rejected"),
+			}),
+			expected: true,
+		},
+		{
+			name:     "401 errcode UNAUTHORIZED",
+			err:      fmt.Errorf("%s%w", "authentication required", errcode.ErrorCodeUnauthorized),
+			expected: true,
+		},
+		{
+			name:     "429 errcode TOOMANYREQUESTS",
+			err:      fmt.Errorf("%s%w", "too many requests", errcode.ErrorCodeTooManyRequests),
+			expected: true,
 		},
 		{
 			name:     "500 Internal Server Error",
-			err:      &transport.Error{StatusCode: http.StatusInternalServerError},
+			err:      docker.UnexpectedHTTPStatusError{StatusCode: http.StatusInternalServerError},
 			expected: false,
 		},
 		{
@@ -114,13 +145,13 @@ func TestIsTransientError(t *testing.T) {
 			expected: false,
 		},
 		{
-			name:     "wrapped 429 transport error",
-			err:      fmt.Errorf("fetch failed: %w", &transport.Error{StatusCode: http.StatusTooManyRequests}),
+			name:     "wrapped 429 ErrTooManyRequests",
+			err:      fmt.Errorf("fetch failed: %w", docker.ErrTooManyRequests),
 			expected: true,
 		},
 		{
 			name:     "wrapped non-transient transport error",
-			err:      fmt.Errorf("fetch failed: %w", &transport.Error{StatusCode: http.StatusForbidden}),
+			err:      fmt.Errorf("fetch failed: %w", docker.UnexpectedHTTPStatusError{StatusCode: http.StatusForbidden}),
 			expected: false,
 		},
 	}
@@ -167,12 +198,34 @@ func fakeRegistryServer(t *testing.T, failCount int, failStatus int) (*httptest.
 	return server, &manifestCalls
 }
 
+// newTestFetcher talks to httptest over HTTP without reading the developer's auth files.
+func newTestFetcher(t *testing.T, timeout time.Duration) *RegistryFetcher {
+	t.Helper()
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "registries.conf")
+	if err := os.WriteFile(conf, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "registries.conf.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &RegistryFetcher{
+		Timeout: timeout,
+		sys: &types.SystemContext{
+			DockerInsecureSkipTLSVerify: types.OptionalBoolTrue,
+			DockerAuthConfig:            &types.DockerAuthConfig{},
+			SystemRegistriesConfPath:    conf,
+			SystemRegistriesConfDirPath: filepath.Join(dir, "registries.conf.d"),
+		},
+	}
+}
+
 func TestFetchManifest_RetriesOnTransientError_ThenSucceeds(t *testing.T) {
 	server, calls := fakeRegistryServer(t, 1, http.StatusTooManyRequests)
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 30 * time.Second}
+	fetcher := newTestFetcher(t, 30*time.Second)
 	desc, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
 	if err != nil {
 		t.Fatalf("expected success after retry, got: %v", err)
@@ -185,15 +238,31 @@ func TestFetchManifest_RetriesOnTransientError_ThenSucceeds(t *testing.T) {
 	}
 }
 
+func TestFetchManifest_RetriesOnUnauthorized_ThenSucceeds(t *testing.T) {
+	server, calls := fakeRegistryServer(t, 1, http.StatusUnauthorized)
+	defer server.Close()
+
+	addr := strings.TrimPrefix(server.URL, "http://")
+	fetcher := newTestFetcher(t, 30*time.Second)
+	desc, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
+	if err != nil {
+		t.Fatalf("expected success after 401 retry, got: %v", err)
+	}
+	if desc == nil {
+		t.Fatal("expected descriptor, got nil")
+	}
+	if calls.Load() != 2 {
+		t.Errorf("expected 2 manifest calls (1 UNAUTH + 1 success), got %d", calls.Load())
+	}
+}
+
 func TestFetchManifest_TransientErrorExhaustsRetries(t *testing.T) {
 	// failCount=1000 ensures the server never succeeds.
-	// remote.Get has its own internal retries for 5xx, so the actual call count
-	// will be higher than transientErrorRetries+1.
 	server, _ := fakeRegistryServer(t, 1000, http.StatusServiceUnavailable)
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 20 * time.Second}
+	fetcher := newTestFetcher(t, 20*time.Second)
 	_, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
 	if err == nil {
 		t.Fatal("expected error after exhausting retries, got nil")
@@ -205,7 +274,7 @@ func TestFetchManifest_NonTransientError_NoRetry(t *testing.T) {
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 30 * time.Second}
+	fetcher := newTestFetcher(t, 30*time.Second)
 	_, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
 	if err == nil {
 		t.Fatal("expected error for 404, got nil")
@@ -223,7 +292,7 @@ func TestFetchManifest_ContextCancelledDuringBackoff(t *testing.T) {
 	defer cancel()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 30 * time.Second}
+	fetcher := newTestFetcher(t, 30*time.Second)
 	_, err := fetcher.FetchManifest(ctx, fmt.Sprintf("%s/test/repo:v1", addr))
 	if err == nil {
 		t.Fatal("expected error when context cancelled during backoff, got nil")
@@ -249,7 +318,7 @@ func TestFetchManifest_UnsupportedMediaType_ReturnsDescriptor(t *testing.T) {
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 5 * time.Second}
+	fetcher := newTestFetcher(t, 5*time.Second)
 	desc, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
 	if err != nil {
 		t.Fatalf("expected success for unsupported mediaType (classification is the caller's job), got: %v", err)
@@ -280,7 +349,7 @@ func TestFetchManifest_ContextCancelledRaceWithTransientError(t *testing.T) {
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 30 * time.Second}
+	fetcher := newTestFetcher(t, 30*time.Second)
 	_, err := fetcher.FetchManifest(ctx, fmt.Sprintf("%s/test/repo:v1", addr))
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -295,7 +364,7 @@ func TestFetchManifest_502BadGateway_Retries(t *testing.T) {
 	defer server.Close()
 
 	addr := strings.TrimPrefix(server.URL, "http://")
-	fetcher := &RegistryFetcher{Timeout: 30 * time.Second}
+	fetcher := newTestFetcher(t, 30*time.Second)
 	desc, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo:v1", addr))
 	if err != nil {
 		t.Fatalf("expected success after retries, got: %v", err)
@@ -305,5 +374,43 @@ func TestFetchManifest_502BadGateway_Retries(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Errorf("expected 3 manifest calls (2 fail + 1 success), got %d", calls.Load())
+	}
+}
+
+func TestFetchManifest_DigestMismatch_ReturnsError(t *testing.T) {
+	// Digest-pinned pullspecs must verify returned manifest bytes against the digest in
+	// the reference. src.GetManifest skips that check; UnparsedInstance.Manifest does not.
+	manifest := `{"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "size": 2, "digest": "sha256:44136fa355b311bfa3a0d57ea7b4cbb4a5a0ae0e29a269c30a6c4e9b1e57c3c8"}, "layers": []}`
+	actualDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(manifest)))
+	wrongDigest := "sha256:" + strings.Repeat("0", 64)
+	if wrongDigest == actualDigest {
+		t.Fatal("test setup error: wrongDigest unexpectedly equals actualDigest")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Content-Type", "application/vnd.docker.distribution.manifest.v2+json")
+			w.Header().Set("Docker-Content-Digest", actualDigest)
+			_, _ = w.Write([]byte(manifest))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	addr := strings.TrimPrefix(server.URL, "http://")
+	fetcher := newTestFetcher(t, 5*time.Second)
+	_, err := fetcher.FetchManifest(context.Background(), fmt.Sprintf("%s/test/repo@%s", addr, wrongDigest))
+	if err == nil {
+		t.Fatal("expected digest mismatch to return a fetch error, got nil")
+	}
+	if !strings.Contains(err.Error(), "failed to fetch image manifest") {
+		t.Errorf("expected wrapped fetch error, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "Manifest does not match provided manifest digest") {
+		t.Errorf("expected digest verification failure, got: %v", err)
 	}
 }
