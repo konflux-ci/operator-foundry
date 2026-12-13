@@ -96,3 +96,9 @@
   remove obsolete stack notes after the lower PR merges.
 - Reply to review threads briefly. State exactly what changed, or give the decision and reason
   when leaving the code as-is.
+- When reviewing CI/DevOps configuration changes (`.codecov.yml`, `.github/workflows/`, `.golangci.yml`),
+  evaluate the full configuration file — not just the diff — to identify cross-setting interactions
+  that could undermine the change's intent. For example, making a Codecov check blocking
+  (`informational: false`) without also setting `require_ci_to_pass: true` can cause the check to
+  evaluate on partial coverage data. Flag when a change's stated intent (e.g., "enforce") depends on
+  settings or repository configuration outside the diff.
