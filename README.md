@@ -147,8 +147,9 @@ for each package. Use this when all `COPY` instructions targeting `/configs` use
 Resolves and inspects a file-based catalog (FBC) image, enforces the base-image
 allowlist, extracts the image filesystem, and selects a bundled `opm` binary for
 the OCP version. `IMAGES_PROCESSED` stays with the existing inspect step.
-Validation checks that run after setup in the Tekton `validate-fbc` task are not
-implemented yet in Go.
+The command then looks for an executable regular file named `grpc_health_probe`
+in the extracted filesystem and verifies that the catalog contains immediate
+package directories with at least one entry each.
 
 ```bash
 operator-foundry fbc validate \
@@ -166,7 +167,8 @@ operator-foundry fbc validate \
 | Scenario | Behavior |
 |---|---|
 | Setup succeeds | Prints setup summary on stderr |
-| Post-setup validation checks | Reported as not implemented; command exits with an error |
+| Structural checks | Reports each check's status and names empty or unreadable package directories on stderr. If the catalog has no package directories, the package contents check is skipped. |
+| Remaining post-setup validation checks | Reported as not implemented; command exits with an error |
 | Setup failure before extract (allowlist, labels, OCP/catalog path) | Exits with error; no extract temp directory is created |
 | Setup failure after extract (extract, catalog dir, opm) | Exits with error; temporary extract directory is removed |
 

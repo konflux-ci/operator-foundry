@@ -38,7 +38,7 @@ type ValidateOptions struct {
 	ExtractFilesystem ImageFilesystemExtractor
 }
 
-// Validate runs image setup, then reports pending validation checks in extract-and-validate order.
+// Validate runs image setup and structural checks in extract-and-validate order.
 func Validate(ctx context.Context, opts ValidateOptions) error {
 	if strings.TrimSpace(opts.OutputDir) == "" {
 		return fmt.Errorf("output directory is empty")
@@ -69,9 +69,13 @@ func Validate(ctx context.Context, opts ValidateOptions) error {
 	_, _ = fmt.Fprintf(stderr, "validation setup complete (catalog=%s, opm=%s, ocp=%s)\n",
 		setup.CatalogDir, setup.OPMBinary, setup.PrimaryOCP)
 
-	reportNotImplemented(stderr, "check-health-probe")
-	reportNotImplemented(stderr, "check-package-directories-present")
-	reportNotImplemented(stderr, "check-package-directories-non-empty")
+	_, _ = fmt.Fprintln(stderr, "Validating FBC image structure.")
+	structure, err := checkStructure(ctx, setup.extractRoot, setup.CatalogDir, stderr)
+	if err != nil {
+		return fmt.Errorf("check image structure: %w", err)
+	}
+	structure.report(stderr)
+
 	reportNotImplemented(stderr, "validate-catalog")
 	reportNotImplemented(stderr, "render-catalog")
 	reportNotImplemented(stderr, "check-package-entries")
