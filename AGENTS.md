@@ -25,7 +25,8 @@
 - Add operation context first and wrap the underlying error last, e.g.
   `fmt.Errorf("failed to render catalog: %w", err)`. Return an already contextual error directly when
   the caller has nothing to add. Keep existing `Err…` sentinels in `pkg/catalog/errors.go`,
-  `pkg/image/errors.go`, and `pkg/retry/retry.go` discoverable by `errors.Is`. Image inspection can
+  `pkg/image/errors.go`, `pkg/fbcvalidation/errors.go`, and `pkg/retry/retry.go` discoverable by
+  `errors.Is`. Image inspection can
   wrap both a sentinel and the underlying error. One-off validation errors can be plain errors.
 - Reuse `readCatalog` and `catalogRecord.nonEmptyString` in `pkg/catalog/catalog_reader.go`.
   Rendered catalogs are streams of JSON objects. The reader adds a one-based record number and

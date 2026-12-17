@@ -142,6 +142,34 @@ for each package. Use this when all `COPY` instructions targeting `/configs` use
 | Invalid package name (path traversal, empty) | Exits with error |
 | Destination path deeper than `/configs/<package-name>` (no `--catalog-path`) | Exits with error — not a valid FBC path |
 
+### `fbc validate`
+
+Resolves and inspects a file-based catalog (FBC) image, enforces the base-image
+allowlist, extracts the image filesystem, and selects a bundled `opm` binary for
+the OCP version. `IMAGES_PROCESSED` stays with the existing inspect step.
+Validation checks that run after setup in the Tekton `validate-fbc` task are not
+implemented yet in Go.
+
+```bash
+operator-foundry fbc validate \
+  --image-url <fbc-image-reference> \
+  --image-digest <fbc-image-digest> \
+  --output-dir <output-directory>
+```
+
+| Flag | Required |
+|---|---|
+| `--image-url` | Yes |
+| `--image-digest` | Yes |
+| `--output-dir` | Yes |
+
+| Scenario | Behavior |
+|---|---|
+| Setup succeeds | Prints setup summary on stderr |
+| Post-setup validation checks | Reported as not implemented; command exits with an error |
+| Setup failure before extract (allowlist, labels, OCP/catalog path) | Exits with error; no extract temp directory is created |
+| Setup failure after extract (extract, catalog dir, opm) | Exits with error; temporary extract directory is removed |
+
 ---
 
 ### `make-result-json`
@@ -190,6 +218,7 @@ make clean   # remove build artifacts
 ./bin/operator-foundry fbc check-related-images-mediatype --help
 ./bin/operator-foundry fbc get-packages --help
 ./bin/operator-foundry fbc inject-lifecycle --help
+./bin/operator-foundry fbc validate --help
 ```
 
 ---

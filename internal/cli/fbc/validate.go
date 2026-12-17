@@ -22,14 +22,20 @@ import (
 )
 
 func newValidateCmd() *cobra.Command {
-	var imageURL, imageDigest, outputDir, resultFile, imagesProcessedFile string
+	var imageURL, imageDigest, outputDir, resultFile string
 
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate a file-based catalog image",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return fbcvalidation.Validate(cmd.ErrOrStderr())
+			return fbcvalidation.Validate(cmd.Context(), fbcvalidation.ValidateOptions{
+				ImageURL:    imageURL,
+				ImageDigest: imageDigest,
+				OutputDir:   outputDir,
+				ResultFile:  resultFile,
+				Stderr:      cmd.ErrOrStderr(),
+			})
 		},
 	}
 
@@ -37,9 +43,8 @@ func newValidateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&imageDigest, "image-digest", "", "Digest of the FBC image (required)")
 	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Directory for catalog.json and related-images.json (required)")
 	cmd.Flags().StringVar(&resultFile, "result-file", "", "Path for the TEST_OUTPUT result (default: stdout)")
-	cmd.Flags().StringVar(&imagesProcessedFile, "images-processed-file", "", "Path for the IMAGES_PROCESSED result (required)")
 
-	for _, flag := range []string{"image-url", "image-digest", "output-dir", "images-processed-file"} {
+	for _, flag := range []string{"image-url", "image-digest", "output-dir"} {
 		if err := cmd.MarkFlagRequired(flag); err != nil {
 			panic(err)
 		}
