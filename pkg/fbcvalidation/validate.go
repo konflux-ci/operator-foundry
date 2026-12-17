@@ -17,15 +17,58 @@ limitations under the License.
 package fbcvalidation
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
+	"os"
+	"strings"
+
+	imagepkg "github.com/konflux-ci/operator-foundry/pkg/image"
 )
 
-// Validate reports the pending validation checks in extract-and-validate order and returns an error.
-func Validate(stderr io.Writer) error {
-	reportNotImplemented(stderr, "check-base-image-allowed")
-	reportNotImplemented(stderr, "check-catalog-directory")
+// ValidateOptions contains inputs for operator-foundry fbc validate.
+type ValidateOptions struct {
+	ImageURL          string
+	ImageDigest       string
+	OutputDir         string
+	ResultFile        string
+	Stderr            io.Writer
+	Inspector         imagepkg.ImageInspector
+	OPMBinDir         string
+	ExtractFilesystem ImageFilesystemExtractor
+}
+
+// Validate runs image setup, then reports pending validation checks in extract-and-validate order.
+func Validate(ctx context.Context, opts ValidateOptions) error {
+	if strings.TrimSpace(opts.OutputDir) == "" {
+		return fmt.Errorf("output directory is empty")
+	}
+	stderr := opts.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	inspector := opts.Inspector
+	if inspector == nil {
+		// Same registry login as the layer download.
+		inspector = newContainersImageInspector()
+	}
+
+	setup, err := PrepareValidationEnv(ctx, inspector, ValidationSetupInput{
+		ImageURL:          opts.ImageURL,
+		ImageDigest:       opts.ImageDigest,
+		OPMBinDir:         opts.OPMBinDir,
+		ExtractFilesystem: opts.ExtractFilesystem,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = setup.Cleanup()
+	}()
+
+	_, _ = fmt.Fprintf(stderr, "validation setup complete (catalog=%s, opm=%s, ocp=%s)\n",
+		setup.CatalogDir, setup.OPMBinary, setup.PrimaryOCP)
+
 	reportNotImplemented(stderr, "check-health-probe")
 	reportNotImplemented(stderr, "check-package-directories-present")
 	reportNotImplemented(stderr, "check-package-directories-non-empty")
@@ -38,7 +81,11 @@ func Validate(stderr io.Writer) error {
 	reportNotImplemented(stderr, "check-bundle-image-registries")
 	reportNotImplemented(stderr, "discover-related-images")
 
-	return errors.New("FBC validation is not implemented yet")
+	// Reserved for post-setup checks (catalog.json, TEST_OUTPUT). Unused during setup.
+	_ = opts.OutputDir
+	_ = opts.ResultFile
+
+	return ErrValidationChecksNotImplemented
 }
 
 func reportNotImplemented(stderr io.Writer, name string) {
