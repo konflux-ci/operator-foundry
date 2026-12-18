@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,7 +36,7 @@ import (
 )
 
 const (
-	testExecutableMode         = 0700
+	testExecutableMode         = 0o700
 	testImage                  = "quay.io/example/index:v1"
 	testDigest                 = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	testPayload                = "{\"schema\":\"olm.package\",\"name\":\"example\"}\n"
@@ -199,6 +200,7 @@ func TestRenderOPM_LongImageReference(t *testing.T) {
 	runner.assertCalls(t, target)
 	assertFiles(t, cacheDir, want)
 }
+
 // Cache paths must hash the repository identity, encode tags, and reject unsafe reference components.
 func TestBuildRenderCachePath(t *testing.T) {
 	const repository = "quay.io/example/index"
@@ -382,6 +384,18 @@ func TestRenderOPM_FailedRenderCanRecover(t *testing.T) {
 	assertFiles(t, cacheDir, got)
 }
 
+func TestRenderOPM_DoesNotCacheEmptyOutput(t *testing.T) {
+	cacheDir := t.TempDir()
+	runner := &fakeRunner{renders: []fakeRender{{payload: ""}}}
+
+	path, err := renderOPM(t.Context(), testImage, cacheDir, Config{}, runner)
+	if path != "" || !errors.Is(err, ErrEmptyOPMOutput) {
+		t.Fatalf("renderOPM returned (%q, %v), want empty path and ErrEmptyOPMOutput", path, err)
+	}
+	runner.assertCalls(t, testImage)
+	assertFiles(t, cacheDir)
+}
+
 // A successful retry replaces the failed attempt's partial output and leaves only the complete result.
 func TestRenderOPM_RetryDiscardsPartialOutput(t *testing.T) {
 	runner := &fakeRunner{renders: []fakeRender{
@@ -533,7 +547,7 @@ func TestExecOPMRunner_BinaryHashRejectsNonRegularFiles(t *testing.T) {
 			name: "fifo",
 			createPath: func(t *testing.T) string {
 				path := filepath.Join(t.TempDir(), "opm")
-				if err := syscall.Mkfifo(path, 0600); err != nil {
+				if err := syscall.Mkfifo(path, 0o600); err != nil {
 					t.Fatalf("mkfifo: %v", err)
 				}
 				return path
@@ -721,6 +735,336 @@ func TestRenderOPM_MissingExecutable(t *testing.T) {
 	}
 	assertFiles(t, cacheDir)
 }
+
+func TestRenderLocalCatalog_PublishesOutput(t *testing.T) {
+	catalogDir := t.TempDir()
+	opmPath := filepath.Join(t.TempDir(), "opm")
+	writeTestFile(t, opmPath, `#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = render ] && [ -d "$2" ] || exit 64
+printf 'rendered catalog\n'
+`, testExecutableMode)
+	outputPath := filepath.Join(t.TempDir(), "rendered", "catalog.json")
+
+	if err := RenderLocalCatalog(t.Context(), catalogDir, catalogDir, opmPath, outputPath); err != nil {
+		t.Fatalf("RenderLocalCatalog: %v", err)
+	}
+
+	assertContents(t, outputPath, "rendered catalog\n")
+	info, err := os.Stat(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Fatalf("catalog mode = %04o, want 0644", got)
+	}
+}
+
+func TestRenderLocalCatalog_AllowsSymlinkToRegularFileInsideExtractRoot(t *testing.T) {
+	extractRoot := t.TempDir()
+	catalogDir := filepath.Join(extractRoot, "configs")
+	if err := os.Mkdir(catalogDir, testDirectoryMode); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(extractRoot, "shared", "package.yaml"), testPayload, testFileMode)
+	if err := os.Symlink("../shared/package.yaml", filepath.Join(catalogDir, "package.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	opmPath := filepath.Join(t.TempDir(), "opm")
+	writeTestFile(t, opmPath, `#!/bin/sh
+[ "$1" = render ] || exit 64
+cat "$2/package.yaml"
+`, testExecutableMode)
+	outputPath := filepath.Join(t.TempDir(), "catalog.json")
+
+	if err := RenderLocalCatalog(t.Context(), extractRoot, catalogDir, opmPath, outputPath); err != nil {
+		t.Fatalf("RenderLocalCatalog: %v", err)
+	}
+	assertContents(t, outputPath, testPayload)
+}
+
+func TestRenderLocalCatalog_RejectsInvalidInputBeforeInvokingOPM(t *testing.T) {
+	cases := []struct {
+		name     string
+		relative bool
+		wantErr  error
+		prepare  func(*testing.T, string)
+	}{
+		{name: "missing directory"},
+		{name: "relative directory", relative: true},
+		{name: "regular file", prepare: func(t *testing.T, path string) {
+			writeTestFile(t, path, testPayload, testFileMode)
+		}},
+		{name: "symlink outside extract root", prepare: func(t *testing.T, path string) {
+			outside := filepath.Join(filepath.Dir(filepath.Dir(path)), "outside.yaml")
+			writeTestFile(t, outside, testPayload, testFileMode)
+			if err := os.MkdirAll(path, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(path, "package.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "dangling symlink", prepare: func(t *testing.T, path string) {
+			if err := os.MkdirAll(path, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("missing.yaml", filepath.Join(path, "package.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "symlink to directory", prepare: func(t *testing.T, path string) {
+			if err := os.MkdirAll(path, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(".", filepath.Join(path, "linked-dir")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "unreadable subdirectory", wantErr: fs.ErrPermission, prepare: func(t *testing.T, path string) {
+			locked := filepath.Join(path, "locked")
+			if err := os.MkdirAll(locked, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(locked, testDirectoryMode); err != nil {
+					t.Error(err)
+				}
+			})
+			if _, err := os.ReadDir(locked); err == nil {
+				t.Skip("current user can read the locked directory")
+			} else if !errors.Is(err, fs.ErrPermission) {
+				t.Fatal(err)
+			}
+		}},
+		{name: "named pipe inside catalog", prepare: func(t *testing.T, path string) {
+			if err := os.Mkdir(path, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(filepath.Join(path, "catalog.pipe"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			extractRoot := filepath.Join(dir, "rootfs")
+			if err := os.Mkdir(extractRoot, testDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+			catalogDir := filepath.Join(extractRoot, "catalog")
+			if tc.relative {
+				catalogDir = "."
+			}
+			if tc.prepare != nil {
+				tc.prepare(t, catalogDir)
+			}
+			marker := filepath.Join(dir, "opm-called")
+			t.Setenv("TEST_RENDER_LOCAL_OPM_MARKER", marker)
+			opmPath := filepath.Join(dir, "opm")
+			writeTestFile(t, opmPath, `#!/bin/sh
+set -eu
+: > "$TEST_RENDER_LOCAL_OPM_MARKER"
+printf 'rendered catalog\n'
+`, testExecutableMode)
+			outputDir := filepath.Join(dir, "rendered")
+
+			err := RenderLocalCatalog(t.Context(), extractRoot, catalogDir, opmPath, filepath.Join(outputDir, "catalog.json"))
+			if err == nil {
+				t.Error("RenderLocalCatalog accepted an invalid catalog input")
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Errorf("RenderLocalCatalog returned %v, want wrapped %v", err, tc.wantErr)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("OPM should not run, marker stat returned %v", err)
+			}
+			if _, err := os.Stat(outputDir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("output directory should not be created, stat returned %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateLocalCatalogDir_CanceledWalk(t *testing.T) {
+	catalogDir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if err := validateLocalCatalogDir(ctx, catalogDir, catalogDir); !errors.Is(err, context.Canceled) {
+		t.Fatalf("validateLocalCatalogDir returned %v, want context.Canceled", err)
+	}
+}
+
+func TestRenderLocalCatalog_RejectsInvalidExtractRoot(t *testing.T) {
+	dir := t.TempDir()
+	catalogDir := filepath.Join(dir, "configs")
+	if err := os.Mkdir(catalogDir, testDirectoryMode); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		root    string
+		want    string
+		wantErr error
+	}{
+		{name: "relative", root: ".", want: "must be an absolute extract root path"},
+		{name: "missing", root: filepath.Join(dir, "missing"), want: "failed to resolve extract root", wantErr: fs.ErrNotExist},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir := filepath.Join(dir, tc.name)
+			outputPath := filepath.Join(outputDir, "catalog.json")
+			err := RenderLocalCatalog(t.Context(), tc.root, catalogDir, filepath.Join(dir, "opm"), outputPath)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("RenderLocalCatalog returned %v, want %q", err, tc.want)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Errorf("RenderLocalCatalog returned %v, want wrapped %v", err, tc.wantErr)
+			}
+			if _, err := os.Stat(outputDir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("output directory should not be created, stat returned %v", err)
+			}
+		})
+	}
+}
+
+func TestRenderLocalCatalog_DiscardsPartialOutput(t *testing.T) {
+	opmPath := filepath.Join(t.TempDir(), "opm")
+	writeTestFile(t, opmPath, `#!/bin/sh
+printf 'partial output'
+exit 1
+`, testExecutableMode)
+	outputDir := t.TempDir()
+	outputPath := filepath.Join(outputDir, "catalog.json")
+
+	catalogDir := t.TempDir()
+	err := RenderLocalCatalog(t.Context(), catalogDir, catalogDir, opmPath, outputPath)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("RenderLocalCatalog returned %v, want OPM exit code 1", err)
+	}
+	assertFiles(t, outputDir)
+}
+
+func TestRenderLocalCatalog_AlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	outputDir := filepath.Join(t.TempDir(), "rendered")
+	opmPath := filepath.Join(t.TempDir(), "opm")
+
+	catalogDir := t.TempDir()
+	err := RenderLocalCatalog(ctx, catalogDir, catalogDir, opmPath, filepath.Join(outputDir, "catalog.json"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RenderLocalCatalog returned %v, want context.Canceled", err)
+	}
+	if _, err := os.Stat(outputDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("output directory should not be created, stat returned %v", err)
+	}
+}
+
+func TestRenderLocalCatalog_OutputDirectoryIsFile(t *testing.T) {
+	dir := t.TempDir()
+	outputDir := filepath.Join(dir, "rendered")
+	writeTestFile(t, outputDir, "existing file", testFileMode)
+	opmPath := filepath.Join(dir, "opm")
+
+	catalogDir := t.TempDir()
+	err := RenderLocalCatalog(t.Context(), catalogDir, catalogDir, opmPath, filepath.Join(outputDir, "catalog.json"))
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || pathErr.Path != outputDir {
+		t.Fatalf("RenderLocalCatalog returned %v, want path error for %q", err, outputDir)
+	}
+	assertContents(t, outputDir, "existing file")
+}
+
+func TestRenderLocalCatalog_DiscardsOutputIfPublishFails(t *testing.T) {
+	outputDir := t.TempDir()
+	outputPath := filepath.Join(outputDir, "catalog.json")
+	existing := filepath.Join(outputPath, "keep.txt")
+	writeTestFile(t, existing, "keep this file", testFileMode)
+	opmPath := filepath.Join(t.TempDir(), "opm")
+	writeTestFile(t, opmPath, "#!/bin/sh\nprintf 'rendered catalog'\n", testExecutableMode)
+
+	catalogDir := t.TempDir()
+	err := RenderLocalCatalog(t.Context(), catalogDir, catalogDir, opmPath, outputPath)
+	var linkErr *os.LinkError
+	if !errors.As(err, &linkErr) || linkErr.Op != "rename" || linkErr.New != outputPath {
+		t.Fatalf("RenderLocalCatalog returned %v, want rename error for %q", err, outputPath)
+	}
+	assertContents(t, existing, "keep this file")
+	assertFiles(t, outputDir, existing)
+}
+
+func TestWriteSharedRenderedCatalog_RejectsMissingOutputDirectory(t *testing.T) {
+	dir := t.TempDir()
+	outputPath := filepath.Join(dir, "missing", "catalog.json")
+
+	err := writeSharedRenderedCatalog(t.Context(), outputPath, func(*os.File) error {
+		t.Error("prepare should not run without a temporary file")
+		return nil
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("writeSharedRenderedCatalog returned %v, want not-exist error", err)
+	}
+	assertFiles(t, dir)
+}
+
+func TestWriteSharedRenderedCatalog_AlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	outputDir := t.TempDir()
+	outputPath := filepath.Join(outputDir, "catalog.json")
+
+	err := writeSharedRenderedCatalog(ctx, outputPath, func(*os.File) error {
+		t.Error("prepare should not run after cancellation")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("writeSharedRenderedCatalog returned %v, want context.Canceled", err)
+	}
+	assertFiles(t, outputDir)
+}
+
+func TestWriteSharedRenderedCatalog_DiscardsCompletedOutputOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	outputDir := t.TempDir()
+	outputPath := filepath.Join(outputDir, "catalog.json")
+
+	err := writeSharedRenderedCatalog(ctx, outputPath, func(output *os.File) error {
+		if _, err := output.WriteString(testPayload); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("writeSharedRenderedCatalog returned %v, want context.Canceled", err)
+	}
+	assertFiles(t, outputDir)
+}
+
+func TestWriteSharedRenderedCatalog_DiscardsOutputIfCloseFails(t *testing.T) {
+	outputDir := t.TempDir()
+	outputPath := filepath.Join(outputDir, "catalog.json")
+
+	err := writeSharedRenderedCatalog(t.Context(), outputPath, func(output *os.File) error {
+		if _, err := output.WriteString(testPayload); err != nil {
+			return err
+		}
+		// Close early to make the publisher's own close fail.
+		return output.Close()
+	})
+	if !errors.Is(err, fs.ErrClosed) || !strings.Contains(err.Error(), "failed to close output") {
+		t.Fatalf("writeSharedRenderedCatalog returned %v, want an error closing the output file", err)
+	}
+	assertFiles(t, outputDir)
+}
+
 // The production runner invokes the configured executable as "opm render <image>" and streams stdout.
 // Render logic is covered above through renderOPM with fakeRunner.
 func TestExecOPMRunner_RenderPassesArgumentsAndStreamsOutput(t *testing.T) {
