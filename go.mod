@@ -6,7 +6,7 @@ require (
 	github.com/docker/distribution v2.8.3+incompatible
 	github.com/google/go-containerregistry v0.22.1
 	github.com/keilerkonzept/dockerfile-json v1.2.2
-	github.com/moby/buildkit v0.35.1
+	github.com/moby/buildkit v0.35.2
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/umoci v0.6.0
 	github.com/spf13/cobra v1.10.2
