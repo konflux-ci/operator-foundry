@@ -56,6 +56,34 @@
   Bound concurrency with `errgroup.SetLimit`, guard shared results with a mutex, give each pass a
   fresh group derived from the caller's context, and sort results after workers finish.
 
+## Container Image & OCI Handling
+
+- Use `containers/image` (`go.podman.io/image/v5/docker`) for all registry operations (manifest
+  fetch, platform selection, layer download). Do not use `go-containerregistry` — it cannot handle
+  multiple credentials for the same registry (e.g., `quay.io/team-a` and `quay.io/team-b`) and
+  selects randomly.
+- Read manifests through `cimage.UnparsedInstance(src, nil).Manifest(ctx)` to preserve digest
+  verification. `ImageSource.GetManifest` skips that check.
+- Unpack OCI layers with `umoci/oci/layer.UnpackLayer` and rootless `DirRootfs` options.
+  `crane.Export` walks layers newest-to-oldest and mishandles whiteouts when a deletion and
+  re-creation appear in the same layer.
+- Stream layer blobs to a temporary file while hashing; rewind and unpack after the digest
+  matches. Do not hold the entire compressed layer in memory with `io.ReadAll`.
+- When cleaning up extracted images, make directories owner-writable before `os.RemoveAll`.
+  Rootless unpack preserves the original directory modes, and `0555` directories prevent file
+  deletion.
+- Check `ctx.Err()` between unpacking layers to respect step timeouts and pod shutdowns.
+
+## Downstream Integration
+
+- The `fbc validate` command replaces the `extract-and-validate` Bash step in validate-fbc
+  task versions 0.3 and 0.4. The downstream `check-related-images-mediatype` step reads
+  `/shared/ocp-version`, `/shared/check-num`, and `/shared/related-images.json`. Preserve
+  these shared-file contracts when wiring Tekton integration.
+- The `IMAGES_PROCESSED` Tekton result follows the format expected by Conforma:
+  `{"image": {"pullspec": "registry/fbc:tag", "digests": ["sha256:..."]}}`. Do not change
+  this contract without coordinating with the Conforma team.
+
 ## Testing Conventions
 
 - Use same-package tests and the standard `testing` package. Both standalone `TestX_Scenario`
