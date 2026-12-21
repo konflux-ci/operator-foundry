@@ -36,33 +36,71 @@ type ocpVersion struct {
 	minor int
 }
 
-const fbcOCPVersionLabel = "dev.konflux-ci.fbc.openshift.versions"
+const (
+	// fbcOCPVersionLabel is the ADR 0074 version label.
+	fbcOCPVersionLabel = "dev.konflux-ci.fbc.openshift.versions"
+	// legacyFBCOCPVersionLabel is the Phase 1 label still written on built fragments.
+	legacyFBCOCPVersionLabel = "com.redhat.fbc.openshift.version"
+)
+
+// fbcOCPVersionLabelKeys is the lookup order. The ADR label wins when both are set.
+var fbcOCPVersionLabelKeys = []string{fbcOCPVersionLabel, legacyFBCOCPVersionLabel}
 
 var ocpVersionRegex = regexp.MustCompile(`^[4-9]\.(0|[1-9][0-9]*)$`)
 
 // GetOCPVersionsFromFBCFragment returns the validated OCP versions from the
 // fragment's labels in their original order. It preserves any leading "v" in
 // the returned versions so callers can use them directly as catalog image tags.
-// If the version label is absent, it returns the validated base image tag as
+// If neither version label is present, it returns the validated base image tag as
 // the only version. It reports all invalid label entries and returns no versions on error.
 func GetOCPVersionsFromFBCFragment(labels map[string]string, baseTag string) ([]string, error) {
-	raw, present := labels[fbcOCPVersionLabel]
+	versions, _, err := ResolveOCPVersionsFromFBCFragment(labels, baseTag)
+	return versions, err
+}
+
+// ResolveOCPVersionsFromFBCFragment returns the fragment's OCP versions and
+// whether they came from a version label. fromLabel is false when the only
+// version is the parent image tag. An invalid label is an error and does not
+// fall through to the other label or the parent tag.
+func ResolveOCPVersionsFromFBCFragment(labels map[string]string, baseTag string) ([]string, bool, error) {
+	labelName, raw, present := lookupFBCOCPVersionLabel(labels)
 	if !present {
-		slog.Info("OCP version label not found, falling back to base image tag", "label", fbcOCPVersionLabel)
+		slog.Info("OCP version label not found, falling back to base image tag", "labels", fbcOCPVersionLabelKeys)
 		if err := ValidateOCPVersion(baseTag); err != nil {
-			return nil, fmt.Errorf("invalid base image tag: %w", err)
+			return nil, false, fmt.Errorf("invalid base image tag: %w", err)
 		}
-		return []string{baseTag}, nil
+		return []string{baseTag}, false, nil
 	}
 
-	versions, err := parseFBCOCPVersionLabel(raw)
+	versions, err := parseAndValidateFBCOCPVersions(labelName, raw)
+	if err != nil {
+		return nil, true, err
+	}
+	return versions, true, nil
+}
+
+// lookupFBCOCPVersionLabel returns the first present FBC OCP version label key, its raw value, and true.
+// It returns empty strings and false when no version label is set.
+func lookupFBCOCPVersionLabel(labels map[string]string) (string, string, bool) {
+	for _, key := range fbcOCPVersionLabelKeys {
+		raw, present := labels[key]
+		if present {
+			return key, raw, true
+		}
+	}
+	return "", "", false
+}
+
+// parseAndValidateFBCOCPVersions parses the raw label value and validates every version entry.
+func parseAndValidateFBCOCPVersions(labelName, raw string) ([]string, error) {
+	versions, err := parseFBCOCPVersionLabel(labelName, raw)
 	if err != nil {
 		return nil, err
 	}
 	var validationErrors []error
 	for i, version := range versions {
 		if err := ValidateOCPVersion(version); err != nil {
-			validationErrors = append(validationErrors, fmt.Errorf("label %q version %d: %w", fbcOCPVersionLabel, i+1, err))
+			validationErrors = append(validationErrors, fmt.Errorf("label %q version %d: %w", labelName, i+1, err))
 		}
 	}
 	if err := errors.Join(validationErrors...); err != nil {
@@ -72,8 +110,8 @@ func GetOCPVersionsFromFBCFragment(labels map[string]string, baseTag string) ([]
 }
 
 // GetOCPVersionsFromDockerfile returns the OCP versions targeted by the FBC fragment.
-// It first tries to read the dev.konflux-ci.fbc.openshift.versions label,
-// then falls back to extracting the version from the base image tag.
+// It first tries dev.konflux-ci.fbc.openshift.versions, then
+// com.redhat.fbc.openshift.version, then the base image tag.
 // buildArgs resolves any ARG references (e.g. FROM image:${CATALOG_VERSION})
 // in the base image tag; a Dockerfile ARG's own default value is used for
 // any key not present in buildArgs.
@@ -87,7 +125,7 @@ func GetOCPVersionsFromDockerfile(d *dockerfile.Dockerfile, buildArgs map[string
 		return nil, err
 	}
 	if len(versions) == 0 {
-		slog.Info("OCP version label not found, falling back to base image tag", "label", fbcOCPVersionLabel)
+		slog.Info("OCP version label not found, falling back to base image tag", "labels", fbcOCPVersionLabelKeys)
 		version, err := getOCPVersionFromDockerfileBaseImage(d, buildArgs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to determine OCP version: %w", err)
@@ -114,27 +152,29 @@ func GetOCPVersionsFromDockerfile(d *dockerfile.Dockerfile, buildArgs map[string
 // from the Dockerfile and returns the list of targeted OCP versions.
 // Returns nil if the label is not present.
 func getOCPVersionsFromDockerfileLabel(d *dockerfile.Dockerfile) ([]string, error) {
-	raw := getFBCLabel(d, fbcOCPVersionLabel)
-	if raw == "" {
-		return nil, nil
+	for _, key := range fbcOCPVersionLabelKeys {
+		raw := getFBCLabel(d, key)
+		if raw == "" {
+			continue
+		}
+		versions, err := parseFBCOCPVersionLabel(key, raw)
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("determined OCP version(s) from Dockerfile label", "label", key, "versions", versions)
+		return versions, nil
 	}
-
-	versions, err := parseFBCOCPVersionLabel(raw)
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("determined OCP version(s) from Dockerfile label", "label", fbcOCPVersionLabel, "versions", versions)
-	return versions, nil
+	return nil, nil
 }
 
 // parseFBCOCPVersionLabel decodes a non-empty JSON array of strings and rejects JSON null.
-func parseFBCOCPVersionLabel(raw string) ([]string, error) {
+func parseFBCOCPVersionLabel(labelName, raw string) ([]string, error) {
 	var versions []string
 	if err := json.Unmarshal([]byte(raw), &versions); err != nil {
-		return nil, fmt.Errorf("label %q must contain a valid JSON array: %w", fbcOCPVersionLabel, err)
+		return nil, fmt.Errorf("label %q must contain a valid JSON array: %w", labelName, err)
 	}
 	if len(versions) == 0 {
-		return nil, fmt.Errorf("label %q must contain a non-empty JSON array", fbcOCPVersionLabel)
+		return nil, fmt.Errorf("label %q must contain a non-empty JSON array", labelName)
 	}
 	return versions, nil
 }
@@ -170,7 +210,7 @@ func getOCPVersionFromDockerfileBaseImage(d *dockerfile.Dockerfile, buildArgs ma
 
 	parsed, err := image.ParseImageURL(baseImage)
 	if err != nil {
-		return "", fmt.Errorf("could not parse base image reference %q: %w (if the tag references a build ARG without a usable default, pass its value with --build-arg, or add the %s label instead)", baseImage, err, fbcOCPVersionLabel)
+		return "", fmt.Errorf("could not parse base image reference %q: %w (if the tag references a build ARG without a usable default, pass its value with --build-arg, or add the %s or %s label instead)", baseImage, err, fbcOCPVersionLabel, legacyFBCOCPVersionLabel)
 	}
 
 	if parsed.Tag == "" {

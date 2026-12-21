@@ -320,6 +320,128 @@ func TestValidationSetupResult_CleanupRemovesPath(t *testing.T) {
 	}
 }
 
+func TestPrepareValidationEnv_SkipsAllowlistForKonfluxLabel(t *testing.T) {
+	const baseRef = "registry.example.com/disallowed:v4.12"
+	labels := testCatalogLabels()
+	labels["dev.konflux-ci.fbc.openshift.versions"] = `["v4.18","v4.19"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	binDir := t.TempDir()
+	opmPath := filepath.Join(binDir, "opm-v4.19")
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:          testFBCRepository,
+		ImageDigest:       testDigestIndex,
+		OPMBinDir:         binDir,
+		ExtractFilesystem: fakeExtractFromTar(t),
+	})
+	if err != nil {
+		t.Fatalf("PrepareValidationEnv: %v", err)
+	}
+	t.Cleanup(func() { _ = result.Cleanup() })
+	if result.PrimaryOCP != "4.19" {
+		t.Fatalf("PrimaryOCP = %q, want 4.19", result.PrimaryOCP)
+	}
+	if result.OPMBinary != opmPath {
+		t.Fatalf("OPMBinary = %q, want %q", result.OPMBinary, opmPath)
+	}
+}
+
+func TestPrepareValidationEnv_InvalidKonfluxLabelDoesNotSkipAllowlist(t *testing.T) {
+	const baseRef = "registry.example.com/disallowed:v4.12"
+	labels := testCatalogLabels()
+	labels["dev.konflux-ci.fbc.openshift.versions"] = "[]"
+	labels["com.redhat.fbc.openshift.version"] = `["v4.18"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "resolve OCP version") {
+		t.Fatalf("err = %v, want resolve OCP version", err)
+	}
+}
+
+func TestPrepareValidationEnv_SkipsAllowlistForBinarylessLabel(t *testing.T) {
+	const baseRef = "registry.example.com/disallowed:v4.12"
+	labels := testCatalogLabels()
+	labels["com.redhat.fbc.openshift.version"] = `["v4.18","v4.20"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	binDir := t.TempDir()
+	opmPath := filepath.Join(binDir, "opm-v4.20")
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:          testFBCRepository,
+		ImageDigest:       testDigestIndex,
+		OPMBinDir:         binDir,
+		ExtractFilesystem: fakeExtractFromTar(t),
+	})
+	if err != nil {
+		t.Fatalf("PrepareValidationEnv: %v", err)
+	}
+	t.Cleanup(func() { _ = result.Cleanup() })
+	if result.PrimaryOCP != "4.20" {
+		t.Fatalf("PrimaryOCP = %q, want 4.20", result.PrimaryOCP)
+	}
+	if result.OPMBinary != opmPath {
+		t.Fatalf("OPMBinary = %q, want %q", result.OPMBinary, opmPath)
+	}
+}
+
+func TestPrepareValidationEnv_AllowsOlderLabelWhenBaseIsAllowlisted(t *testing.T) {
+	const baseRef = "registry.redhat.io/openshift4/ose-operator-registry:v4.14"
+	labels := testCatalogLabels()
+	labels["com.redhat.fbc.openshift.version"] = `["v4.14"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	binDir := t.TempDir()
+	opmPath := filepath.Join(binDir, "opm-v4.14")
+	if err := os.WriteFile(opmPath, []byte("#!/bin/sh\n"), testExecutableMode); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:          testFBCRepository,
+		ImageDigest:       testDigestIndex,
+		OPMBinDir:         binDir,
+		ExtractFilesystem: fakeExtractFromTar(t),
+	})
+	if err != nil {
+		t.Fatalf("PrepareValidationEnv: %v", err)
+	}
+	t.Cleanup(func() { _ = result.Cleanup() })
+	if result.PrimaryOCP != "4.14" {
+		t.Fatalf("PrimaryOCP = %q, want 4.14", result.PrimaryOCP)
+	}
+	if result.OPMBinary != opmPath {
+		t.Fatalf("OPMBinary = %q, want %q", result.OPMBinary, opmPath)
+	}
+}
+
+func TestPrepareValidationEnv_KeepsAllowlistWhenLabelBelowThreshold(t *testing.T) {
+	const baseRef = "registry.example.com/disallowed:v4.14"
+	labels := testCatalogLabels()
+	labels["com.redhat.fbc.openshift.version"] = `["v4.14","v4.18"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !errors.Is(err, ErrBaseImageNotAllowed) {
+		t.Fatalf("err = %v, want ErrBaseImageNotAllowed", err)
+	}
+}
+
 func TestPrepareValidationEnv_RejectsDisallowedBase(t *testing.T) {
 	inspector := inspectorForValidationSetup(t, "registry.example.com/disallowed:v4.17", testCatalogLabels())
 	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
@@ -494,5 +616,12 @@ func TestPrepareValidationEnv_HappyPath(t *testing.T) {
 	}
 	if result.CatalogDir != wantCatalog {
 		t.Fatalf("CatalogDir = %q, want %q", result.CatalogDir, wantCatalog)
+	}
+}
+
+func TestSkipBaseImageAllowlist_InvalidVersionReturnsError(t *testing.T) {
+	skip, err := skipBaseImageAllowlist(true, []string{"g"})
+	if skip || err == nil {
+		t.Fatalf("skip = %v, err = %v, want false and an error", skip, err)
 	}
 }

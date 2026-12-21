@@ -144,11 +144,14 @@ for each package. Use this when all `COPY` instructions targeting `/configs` use
 
 ### `fbc validate`
 
-Resolves and inspects a file-based catalog (FBC) image, enforces the base-image
-allowlist, extracts the image filesystem, and selects a bundled `opm` binary for
-the OCP version. `IMAGES_PROCESSED` stays with the existing inspect step.
-Validation checks that run after setup in the Tekton `validate-fbc` task are not
-implemented yet in Go.
+Resolves and inspects a file-based catalog (FBC) image. OCP versions come from
+`dev.konflux-ci.fbc.openshift.versions`, then `com.redhat.fbc.openshift.version`,
+then the parent image tag. The parent-image allowlist is skipped only when those
+versions came from a label and every version is 4.15 or newer; otherwise the
+allowlist still runs. The command extracts the image filesystem and selects a
+bundled `opm` binary for the highest OCP version. `IMAGES_PROCESSED` stays with
+the existing inspect step. Validation checks that run after setup in the Tekton
+`validate-fbc` task are not implemented yet in Go.
 
 ```bash
 operator-foundry fbc validate \
@@ -163,12 +166,13 @@ operator-foundry fbc validate \
 | `--image-digest` | Yes |
 | `--output-dir` | Yes |
 
-| Scenario | Behavior |
-|---|---|
-| Setup succeeds | Prints setup summary on stderr |
-| Post-setup validation checks | Reported as not implemented; command exits with an error |
-| Setup failure before extract (allowlist, labels, OCP/catalog path) | Exits with error; no extract temp directory is created |
-| Setup failure after extract (extract, catalog dir, opm) | Exits with error; temporary extract directory is removed |
+| Scenario                                                                              | Behavior                                                    |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Setup succeeds                                                                        | Prints setup summary on stderr                              |
+| Post-setup validation checks                                                          | Reported as not implemented; command exits with an error    |
+| Label list of versions all 4.15 or newer                                              | Skips the parent-image allowlist; setup continues           |
+| Setup failure before extract (labels, OCP, allowlist/catalog path)                    | Exits with error; no extract temp directory is created      |
+| Setup failure after extract (extract, catalog dir, opm)                               | Exits with error; temporary extract directory is removed    |
 
 ---
 
