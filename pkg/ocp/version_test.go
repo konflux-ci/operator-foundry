@@ -561,6 +561,27 @@ func TestAllOCPVersionsGTE_EmptyVersions(t *testing.T) {
 	}
 }
 
+func TestAllOCPVersionsGTE_WithLeadingV(t *testing.T) {
+	// Production caller skipBaseImageAllowlist passes "v"-prefixed versions
+	// from fragment labels (e.g. "v4.18"). Verify AllOCPVersionsGTE handles
+	// the prefix the same way OCPVersionGTE does.
+	got, err := AllOCPVersionsGTE([]string{"v4.18", "v4.20"}, "4.15")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got {
+		t.Error("expected true for v-prefixed versions above threshold, got false")
+	}
+
+	got, err = AllOCPVersionsGTE([]string{"v4.14", "v4.18"}, "4.15")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got {
+		t.Error("expected false when a v-prefixed version is below threshold, got true")
+	}
+}
+
 // ── OCPVersionGTE ─────────────────────────────────────────────────────────────
 
 func TestOCPVersionGTE_MajorVersionDiffers(t *testing.T) {
