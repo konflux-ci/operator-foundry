@@ -79,6 +79,8 @@ func ResolveOCPVersionsFromFBCFragment(labels map[string]string, baseTag string)
 	return versions, true, nil
 }
 
+// lookupFBCOCPVersionLabel returns the first present FBC OCP version label key, its raw value, and true.
+// It returns empty strings and false when no version label is set.
 func lookupFBCOCPVersionLabel(labels map[string]string) (string, string, bool) {
 	for _, key := range fbcOCPVersionLabelKeys {
 		raw, present := labels[key]
@@ -89,6 +91,7 @@ func lookupFBCOCPVersionLabel(labels map[string]string) (string, string, bool) {
 	return "", "", false
 }
 
+// parseAndValidateFBCOCPVersions parses the raw label value and validates every version entry.
 func parseAndValidateFBCOCPVersions(labelName, raw string) ([]string, error) {
 	versions, err := parseFBCOCPVersionLabel(labelName, raw)
 	if err != nil {

@@ -128,7 +128,7 @@ func PrepareValidationEnv(ctx context.Context, inspector imagepkg.ImageInspector
 	}
 	skipAllowlist, err := skipBaseImageAllowlist(fromLabel, ocpVersions)
 	if err != nil {
-		return nil, fmt.Errorf("resolve OCP version: %w", err)
+		return nil, fmt.Errorf("check allowlist skip: %w", err)
 	}
 	if skipAllowlist {
 		slog.Info("skipping base image allowlist for binaryless fragment", "versions", ocpVersions)
