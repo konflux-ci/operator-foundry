@@ -349,6 +349,24 @@ func TestPrepareValidationEnv_SkipsAllowlistForKonfluxLabel(t *testing.T) {
 	}
 }
 
+func TestPrepareValidationEnv_InvalidKonfluxLabelDoesNotSkipAllowlist(t *testing.T) {
+	const baseRef = "registry.example.com/disallowed:v4.12"
+	labels := testCatalogLabels()
+	labels["dev.konflux-ci.fbc.openshift.versions"] = "[]"
+	labels["com.redhat.fbc.openshift.version"] = `["v4.18"]`
+	inspector := inspectorForValidationSetup(t, baseRef, labels)
+	result, err := PrepareValidationEnv(t.Context(), inspector, ValidationSetupInput{
+		ImageURL:    testFBCRepository,
+		ImageDigest: testDigestIndex,
+	})
+	if result != nil {
+		t.Fatalf("result = %+v, want nil", result)
+	}
+	if err == nil || !strings.Contains(err.Error(), "resolve OCP version") {
+		t.Fatalf("err = %v, want resolve OCP version", err)
+	}
+}
+
 func TestPrepareValidationEnv_SkipsAllowlistForBinarylessLabel(t *testing.T) {
 	const baseRef = "registry.example.com/disallowed:v4.12"
 	labels := testCatalogLabels()

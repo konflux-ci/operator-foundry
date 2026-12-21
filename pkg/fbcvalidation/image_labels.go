@@ -38,7 +38,7 @@ func ResolveCatalogConfigPath(labels map[string]string) (string, error) {
 }
 
 // PrimaryOCPVersionForOPM picks the highest OCP version for bundled opm selection.
-// A leading "v" from dev.konflux-ci.fbc.openshift.versions is stripped so the
+// A leading "v" from either FBC version label is stripped so the
 // result matches bundled names such as opm-v4.17.
 func PrimaryOCPVersionForOPM(versions []string) (string, error) {
 	if len(versions) == 0 {

@@ -37,6 +37,7 @@ func TestGetOCPVersionsFromFBCFragment(t *testing.T) {
 		{"legacy label", map[string]string{legacyFBCOCPVersionLabel: `["v4.18","v4.20"]`}, "v4.19", []string{"v4.18", "v4.20"}},
 		{"konflux label wins over legacy label", map[string]string{fbcOCPVersionLabel: `["v4.18"]`, legacyFBCOCPVersionLabel: `["v4.20"]`}, "v4.19", []string{"v4.18"}},
 		{"invalid konflux label does not fall through", map[string]string{fbcOCPVersionLabel: "[]", legacyFBCOCPVersionLabel: `["v4.18"]`}, "v4.19", nil},
+		{"malformed konflux JSON does not fall through", map[string]string{fbcOCPVersionLabel: "[", legacyFBCOCPVersionLabel: `["v4.18"]`}, "v4.19", nil},
 		{"missing label uses base tag", map[string]string{"author": "example"}, "v4.18", []string{"v4.18"}},
 		{"empty label", map[string]string{fbcOCPVersionLabel: ""}, "v4.18", nil},
 		{"empty array", map[string]string{fbcOCPVersionLabel: "[]"}, "v4.18", nil},
@@ -155,6 +156,30 @@ LABEL com.redhat.fbc.openshift.version=["v4.18","4.19"]
 	}
 	if len(versions) != 2 || versions[0] != "4.18" || versions[1] != "4.19" {
 		t.Fatalf("got %v, want [4.18 4.19]", versions)
+	}
+}
+
+func TestGetOCPVersionsFromDockerfile_InvalidKonfluxLabelDoesNotFallThrough(t *testing.T) {
+	d := mustParseDockerfile(t, `
+FROM ubuntu
+LABEL dev.konflux-ci.fbc.openshift.versions=[]
+LABEL com.redhat.fbc.openshift.version=["4.18"]
+`)
+	versions, err := GetOCPVersionsFromDockerfile(d, nil)
+	if err == nil || versions != nil {
+		t.Fatalf("got (%v, %v), want nil versions and an error", versions, err)
+	}
+}
+
+func TestGetOCPVersionsFromDockerfile_MalformedKonfluxJSONDoesNotFallThrough(t *testing.T) {
+	d := mustParseDockerfile(t, `
+FROM ubuntu
+LABEL dev.konflux-ci.fbc.openshift.versions=not-a-json-array
+LABEL com.redhat.fbc.openshift.version=["4.18"]
+`)
+	versions, err := GetOCPVersionsFromDockerfile(d, nil)
+	if err == nil || versions != nil {
+		t.Fatalf("got (%v, %v), want nil versions and an error", versions, err)
 	}
 }
 
