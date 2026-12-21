@@ -92,7 +92,22 @@ func makeExtractDirectoriesWritable(root string) {
 	})
 }
 
-// PrepareValidationEnv runs validate-fbc setup: image resolution, allowlist, OCP, bundled opm, catalog, extract.
+// binarylessAllowlistSkipMin is the oldest OCP version for which a label-sourced
+// fragment may skip the operator-registry parent allowlist.
+const binarylessAllowlistSkipMin = "4.15"
+
+// skipBaseImageAllowlist reports whether the parent repository check should be
+// skipped. That happens only for a version list read from a fragment label
+// whose versions are all at least 4.15. A parent-tag fallback keeps the check.
+func skipBaseImageAllowlist(fromLabel bool, versions []string) (bool, error) {
+	if !fromLabel {
+		return false, nil
+	}
+	return ocp.AllOCPVersionsGTE(versions, binarylessAllowlistSkipMin)
+}
+
+// PrepareValidationEnv runs validate-fbc setup: image resolution, OCP version,
+// allowlist, bundled opm, catalog, extract.
 func PrepareValidationEnv(ctx context.Context, inspector imagepkg.ImageInspector, input ValidationSetupInput) (*ValidationSetupResult, error) {
 	setup, err := PrepareImageSetup(ctx, inspector, ImageSetupInput{
 		ImageURL:    input.ImageURL,
@@ -102,19 +117,24 @@ func PrepareValidationEnv(ctx context.Context, inspector imagepkg.ImageInspector
 		return nil, fmt.Errorf("prepare image setup: %w", err)
 	}
 
-	// Returned as-is: ValidateAllowedBaseImageRepository already includes the rejected repository.
-	if err := ValidateAllowedBaseImageRepository(setup.BaseImageRepository); err != nil {
-		return nil, err
-	}
-
 	inspect, err := inspector.Inspect(ctx, setup.SourceImageRef)
 	if err != nil {
 		return nil, fmt.Errorf("inspect source image %q: %w", setup.SourceImageRef, err)
 	}
 
-	ocpVersions, err := ocp.GetOCPVersionsFromFBCFragment(inspect.Labels, setup.BaseImageTag)
+	ocpVersions, fromLabel, err := ocp.ResolveOCPVersionsFromFBCFragment(inspect.Labels, setup.BaseImageTag)
 	if err != nil {
 		return nil, fmt.Errorf("resolve OCP version: %w", err)
+	}
+	skipAllowlist, err := skipBaseImageAllowlist(fromLabel, ocpVersions)
+	if err != nil {
+		return nil, fmt.Errorf("resolve OCP version: %w", err)
+	}
+	if skipAllowlist {
+		slog.Info("skipping base image allowlist for binaryless fragment", "versions", ocpVersions)
+	} else if err := ValidateAllowedBaseImageRepository(setup.BaseImageRepository); err != nil {
+		// Returned as-is: ValidateAllowedBaseImageRepository already includes the rejected repository.
+		return nil, err
 	}
 	primaryOCP, err := PrimaryOCPVersionForOPM(ocpVersions)
 	if err != nil {
